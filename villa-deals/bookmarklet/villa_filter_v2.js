@@ -797,7 +797,7 @@
     const out = [];
     auto25Map.forEach((r, no) => {
       if (auto25Hidden.has(no)) return;
-      if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) { auto25Hidden.add(no); return; }
+      if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) return; // 160% 초과는 표에서 제외 (숨김 목록 등록은 applyAuto25Filter가 담당)
       out.push(r);
     });
     return out;
