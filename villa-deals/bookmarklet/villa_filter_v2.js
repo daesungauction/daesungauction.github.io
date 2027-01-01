@@ -641,18 +641,18 @@
 #custom-villa-panel .vp-picked { margin-top:8px; min-height:15px; color:#666d75; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel .vp-progress { margin-top:4px; color:#02a84c; font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 0 18px; background:#ffffff; }
-#custom-villa-panel table.vp-table { width:100%; min-width:520px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
-#custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#f8f9fa; color:#666d75; font-size:12px; font-weight:700; padding:10px 6px; white-space:nowrap; border-bottom:1px solid #e5e8eb; }
-#custom-villa-panel tbody td { padding:11px 6px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#333d4b; border-bottom:1px solid #f0f2f5; }
-#custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; padding-left:14px; }
+#custom-villa-panel table.vp-table { width:100%; min-width:500px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+#custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#f8f9fa; color:#666d75; font-size:12px; font-weight:700; padding:9px 5px; white-space:nowrap; border-bottom:1px solid #e5e8eb; }
+#custom-villa-panel tbody td { padding:8px 5px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#333d4b; border-bottom:1px solid #f0f2f5; }
+#custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; padding-left:10px; }
 #custom-villa-panel th.c-num, #custom-villa-panel td.c-num { text-align:right; }
 #custom-villa-panel th.c-floor-h, #custom-villa-panel td.c-floor { text-align:left; }
 #custom-villa-panel th.c-gongsi-h, #custom-villa-panel td.c-gongsi { text-align:right; }
-#custom-villa-panel th:last-child, #custom-villa-panel td:last-child { padding-right:14px; }
+#custom-villa-panel th:last-child, #custom-villa-panel td:last-child { padding-right:10px; }
 #custom-villa-panel td.c-dong { color:#222222; font-weight:600; }
 #custom-villa-panel td.c-pp { color:#0284c7; font-weight:800; }
 #custom-villa-panel td.c-price { color:#111111; font-weight:700; }
-#custom-villa-panel tr.villa-group td { background:#f5f7f8; border-top:1px solid #e5e8eb; border-bottom:1px solid #e5e8eb; padding:8px 14px; text-align:left; }
+#custom-villa-panel tr.villa-group td { background:#f5f7f8; border-top:1px solid #e5e8eb; border-bottom:1px solid #e5e8eb; padding:8px 10px; text-align:left; }
 #custom-villa-panel tr.villa-group:first-child td { border-top:none; }
 #custom-villa-panel .vg-dong { color:#222222; font-weight:800; font-size:12.5px; }
 #custom-villa-panel .vg-dong::before { content:''; display:inline-block; width:3px; height:11px; margin-right:6px; border-radius:2px; background:#03c75a; vertical-align:-1px; }
@@ -854,7 +854,7 @@
         const rect = panel.getBoundingClientRect();
         const maxW = Math.min(window.innerWidth * 0.92, window.innerWidth - rect.left - 8);
         const maxH = Math.min(window.innerHeight * 0.92, window.innerHeight - rect.top - 8);
-        const nextW = Math.min(Math.max(480, maxW), Math.max(480, startW + (e.clientX - startX)));
+        const nextW = Math.min(Math.max(440, maxW), Math.max(440, startW + (e.clientX - startX)));
         const nextH = Math.min(Math.max(260, maxH), Math.max(260, startH + (e.clientY - startY)));
         panel.style.width = `${nextW}px`;
         panel.style.height = `${nextH}px`;
@@ -896,8 +896,8 @@
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 640px; max-width: 96vw; height: 72vh;
-        min-width: 480px; min-height: 260px;
+        position: fixed; top: 56px; right: 48px; width: 556px; max-width: 96vw; height: 72vh;
+        min-width: 440px; min-height: 260px;
         background: #ffffff; color: #222222; border: 1px solid #e5e8eb;
         border-radius: 12px; z-index: 999999;
         font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
@@ -978,14 +978,14 @@
         <div id="villa-table-wrap">
           <table class="vp-table">
             <colgroup>
-              <col style="width:17%">
-              <col style="width:10%">
+              <col style="width:15%">
+              <col style="width:11%">
+              <col style="width:13%">
               <col style="width:14%">
-              <col style="width:13%">
-              <col style="width:16%">
-              <col style="width:13%">
+              <col style="width:22%">
+              <col style="width:12%">
+              <col style="width:6%">
               <col style="width:7%">
-              <col style="width:10%">
             </colgroup>
             <thead>
               <tr>
