@@ -839,8 +839,7 @@
   }
 
   function rerenderAuto25() {
-    try { renderPanel(auto25VisibleRows()); } catch (e) { window.__villaAuto25Err = (window.__villaAuto25Err ? window.__villaAuto25Err + ' | ' : '') + 'render: ' + String((e && e.stack) || e); throw e; }
-    try { window.__villaAuto25Debug = { shown: auto25VisibleRows().length, hidden160: auto25Hidden.size, total: auto25Map.size, running: auto25Running, idx: auto25Progress.idx, name: auto25Progress.name }; } catch (e) { /* 무시 */ }
+    renderPanel(auto25VisibleRows());
   }
 
   function applyAuto25Filter(r) {
@@ -882,7 +881,6 @@
       const result = (j && j.result) || {};
       const list = Array.isArray(result.list) ? result.list : [];
       out.push.apply(out, list);
-      if (!window.__villaAuto25Sample && list.length) { try { const it0 = list[0]; const inf0 = it0.representativeArticleInfo || it0; const slim0 = {}; Object.keys(inf0).forEach(k => { if (k !== 'articleMediaDto' && k !== 'articleMedia' && k !== 'articleMediaInfo') slim0[k] = inf0[k]; }); window.__villaAuto25Sample = JSON.stringify({ topKeys: Object.keys(it0), infoKeys: Object.keys(inf0), slim: slim0, duplKeys: it0.duplicatedArticleInfo ? Object.keys(it0.duplicatedArticleInfo) : null, totalCount: result.totalCount, hasNextPage: result.hasNextPage }).slice(0, 6000); } catch (e) { /* 무시 */ } }
       if (!seed && result.seed) seed = result.seed;
       if (!result.hasNextPage) break;
       pageToken = result.nextPageToken || '';
@@ -1428,13 +1426,13 @@
   const btn25 = document.createElement('button');
   btn25.id = 'custom-villa-collector-25';
   btn25.textContent = '서울 25개구 자동';
-  btn25.title = '서울 25개구를 순서대로 돌며 매물을 한 표에 모으고 공시가 비율 160% 초과 매물은 표에서 제외합니다 (다시 누르면 중지)';
+  btn25.title = '서울 25개구를 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 160% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)';
   btn25.style.cssText = `
     position: fixed; bottom: 90px; right: 150px; z-index: 999999;
     background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
     padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
     box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
   `;
-  btn25.onclick = () => { runAuto25().catch(e => { window.__villaAuto25Err = String((e && e.stack) || e); }); };
+  btn25.onclick = () => runAuto25();
   document.body.appendChild(btn25);
 })();
