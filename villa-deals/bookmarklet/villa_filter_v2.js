@@ -143,10 +143,16 @@
     return acc;
   }, []).concat(SEOUL_GU.map(u => ({ name: u.name, code: u.code, sido: '서울' })));
 
-  const TYPE3_NAME = '유형3 전국 핵심지';
-  const TYPE1_NAME = '유형1 단독·다가구';
-  const TYPE3_TYPES = ['A05', 'A06', 'A07', 'C02'];   // 연립·다세대·도시형생활주택·빌라 (네이버 지도 '빌라' 필터 실측)
-  const TYPE1_TYPES = ['C03', 'D05'];                 // 단독/다가구·상가주택 (네이버 지도 필터 실측)
+  const TYPE3_NAME = '유형3 · 다세대·연립·도시형생활주택';
+  const TYPE1_NAME = '유형1 · 단독·다가구·상가주택';
+  const TYPE3_TYPES = ['A05', 'A06', 'A07', 'C02'];   // 빌라 그룹: 연립 A05·다세대 A06·도시형생활주택(도생) A07·빌라 C02 (네이버 지도 '빌라' 필터 실측)
+  const TYPE1_TYPES = ['C03', 'D05'];                 // 단독/다가구 C03·상가주택 D05 (네이버 지도 필터 실측)
+  // 수도권 3개 버튼(서울 25개구·경기 47개·인천 11개) 고정 조건 — fin.land.naver.com 필터 UI 실측 코드
+  //  빌라(연립·다세대·도생·빌라) A05·A06·A07·C02 / 재개발 F01 / 단독/다가구 C03 / 전원주택 C04 / 상가주택 D05
+  const METRO_FIXED_TYPES = ['A05', 'A06', 'A07', 'C02', 'F01', 'C03', 'C04', 'D05'];
+  const METRO_LAND_TYPES = ['C03', 'C04', 'D05', 'F01'];   // 토지 평당가 기준으로 보는 유형(단독/다가구·전원주택·상가주택·재개발)
+  const METRO_FIXED_PRICE_WON = 110000000;                 // 매매가 1억 1,000만 원 이하
+  const METRO_MIN_APPROVAL_ELAPSED_YEAR = 15;              // 사용승인일 15년 이상 (API approvalElapsedYear min 15 · 2027년 기준 2012년 이하 준공)
   const PRICE_CAP_METRO_WON = 110000000;              // 수도권 1억 1,000만 이하
   const PRICE_CAP_LOCAL_WON = 220000000;              // 비수도권 2억 2,000만 이하
   const TYPE1_MIN_LAND_MED = 700;                     // 동별 토지 평당가 중간값 700만 초과 지역만
@@ -276,22 +282,33 @@
   }
 
   function extractRoomsBath(text) {
-    const pairMatch = text.match(/방\s*(\d+)\s*개?\s*\/\s*(?:욕실|화장실)\s*(\d+)\s*개?/);
+    const t = String(text == null ? '' : text);
+    // 방2화1 · 방2 욕1 · 방2개 욕실1개 · 방3,화1 · 방2·욕1 · 방3 화장실2 (한글 축약 포함)
+    const pairMatch = t.match(/방\s*(\d+)\s*개?\s*[,·•\s\/]*\s*(?:욕실|화장실|욕|화)\s*(\d+)\s*개?/);
     if (pairMatch) return `${pairMatch[1]}/${pairMatch[2]}`;
 
-    const slashNumMatch = text.match(/(?:방|룸)\s*(\d+)\s*\/\s*(\d+)/);
+    const slashNumMatch = t.match(/(?:방|룸)\s*(\d+)\s*\/\s*(\d+)/);
     if (slashNumMatch) return `${slashNumMatch[1]}/${slashNumMatch[2]}`;
 
-    const roomOnlyMatch = text.match(/방\s*(\d+)\s*개?/);
-    if (roomOnlyMatch) return `${roomOnlyMatch[1]}/-`;
+    // 한글 부동산 축약(원룸·투룸·쓰리룸·포룸·N룸) — 같이 적힌 욕/화 숫자가 있으면 N/M
+    const wordRooms = [[/쓰리룸/, '3'], [/투룸/, '2'], [/원룸/, '1'], [/포룸/, '4']];
+    for (const [re, n] of wordRooms) {
+      if (re.test(t)) {
+        const bath = t.match(/(?:욕실|화장실|욕|화)\s*(\d+)\s*개?/);
+        return bath ? `${n}/${bath[1]}` : `${n}/-`;
+      }
+    }
+    const numRoomMatch = t.match(/([1-5])\s*룸/);
+    if (numRoomMatch) {
+      const bath = t.match(/(?:욕실|화장실|욕|화)\s*(\d+)\s*개?/);
+      return bath ? `${numRoomMatch[1]}/${bath[1]}` : `${numRoomMatch[1]}/-`;
+    }
 
-    if (/원룸/.test(text)) return '1/-';
-    if (/투룸|\b2룸\b/.test(text)) return '2/-';
-    if (/쓰리룸|\b3룸\b/.test(text)) return '3/-';
-    if (/포룸|\b4룸\b/.test(text)) return '4/-';
-
-    const numRoomMatch = text.match(/\b([1-5])룸\b/);
-    if (numRoomMatch) return `${numRoomMatch[1]}/-`;
+    const roomOnlyMatch = t.match(/방\s*(\d+)\s*개?/);
+    if (roomOnlyMatch) {
+      const bath = t.match(/(?:욕실|화장실|욕|화)\s*(\d+)\s*개?/);
+      return bath ? `${roomOnlyMatch[1]}/${bath[1]}` : `${roomOnlyMatch[1]}/-`;
+    }
 
     return '-';
   }
@@ -536,7 +553,7 @@
   }
 
   function gongsiCellHtml(r) {
-    if (r && r.type1) return landPriceCellHtml(r);
+    if (r && r.type1) return `<span class="gs-none" title="단독·다가구·전원주택·상가주택·재개발은 호별 공시가가 제공되지 않습니다">-</span>`;
     if (!r.articleNo) {
       return `<span class="gs-none" title="매물번호를 찾지 못했습니다. 목록에서 '매물목록 펼치기' 후 다시 수집해 주세요.">―</span>`;
     }
@@ -798,16 +815,67 @@
     return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">동네 ${escHtml(medTxt)}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
   }
 
+  // 연식(2자리 '12' → 2012, '94' → 1994) → 4자리 준공연도. 없으면 0
+  function rowFullYearBuilt(r) {
+    const s = String(r && r.yearBuilt != null ? r.yearBuilt : '').trim();
+    if (/^\d{2}$/.test(s)) {
+      const yy = parseInt(s, 10);
+      const nowYY = new Date().getFullYear() % 100;
+      return yy <= nowYY ? 2000 + yy : 1900 + yy;
+    }
+    if (/^(?:19|20)\d{2}$/.test(s)) return parseInt(s, 10);
+    return 0;
+  }
+
+  // 사용승인일 15년 이상인지 — 현재연도 - 준공연도 >= 15 (2027년에는 2012년 이하 준공)
+  // 연식을 알 수 없는 행(연식 '-')은 15년 이상을 확인할 수 없으므로 통과하지 않는다.
+  function rowAge15Pass(r) {
+    if (!r) return false;
+    const y = rowFullYearBuilt(r);
+    if (y > 0) return (new Date().getFullYear() - y) >= 15;
+    const a = Number(r.approvalElapsedYear);
+    return r.approvalElapsedYear != null && Number.isFinite(a) && a >= 15;
+  }
+
+  // 단독·다가구·전원주택·상가주택·재개발 매물의 대지(대지지분) 계산.
+  //  · 전유부(전용면적 exclusiveSpace)가 따로 오면 → 대지 × 전유부 ÷ 연면적 = 우리 대지지분으로 계산(전체 대지면적을 쓰지 않는다)
+  //  · 층(B1·3층 등) 매매이거나, 다층 건물(2층↑)인데 연면적이 대지보다 작으면(1개 층 수준) → 부분/호실 매매로 보고 표시하지 않는다
+  //  · 설명에 호실·부분매매·층만·세대만·지분매매 단서가 있어도 표시하지 않는다
+  function landSaleFromRow(r) {
+    const land = Number(r && r.landSqm) || 0;
+    const fs = Number(r && r.floorSqm) || 0;
+    const ex = Number(r && r.exclusiveSqm) || 0;
+    if (!(land > 0)) return { ok: false, reason: '대지면적 없음' };
+    const tgt = String(r && r.targetFloor != null ? r.targetFloor : '').trim();
+    const total = Number(r && r.totalFloor) || 0;
+    const desc = String((r && r.text) || '');
+    const partCue = /(호실|층\s*만|부분\s*매매|세대\s*만|지분\s*매매)/.test(desc);
+    const partFloor = !!tgt && tgt !== '-' && tgt !== '전체';
+    if (ex > 0 && ex < land) {
+      const share = fs > 0 ? land * ex / fs : ex;
+      if (!(share > 0)) return { ok: false, reason: '전유부 대지지분 계산 불가' };
+      return { ok: true, mode: 'share', landSqm: share, wholeLandSqm: land, note: `전유부 ${ex}㎡ ÷ 연면적 ${fs}㎡ × 대지 ${land}㎡ = 대지지분 ${share.toFixed(1)}㎡` };
+    }
+    if (partFloor) return { ok: false, reason: `층 부분 매매(${tgt})` };
+    if (partCue) return { ok: false, reason: '부분 매매 단서' };
+    if (total >= 2 && fs > 0 && fs < land) return { ok: false, reason: `${total}층 건물인데 연면적 ${fs}㎡ < 대지 ${land}㎡ (1개 층 수준)` };
+    return { ok: true, mode: 'whole', landSqm: land, wholeLandSqm: land, note: '' };
+  }
+
   // 자동 순회 3개 모드(서울·경기·인천) 전용 사전 필터 — 표에 넣고 공시가를 조회하기 전에 여기서 먼저 거른다.
   //  · 읍·면·리 법정동 매물
   //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
-  //  · 실거래추정가 대비 AUTO25_MIN_RH_DISCOUNT(-30%) 보다 덜 싼 매물(표시 비율 > -30.0%) 또는 실거래추정가 없음(표본 부족 '-')
+  //  · 수도권 3개 버튼 고정 행(r.metroFixed): 사용승인일 15년 이상(2012년 이하 준공)만 — 연식 '-'는 통과 못 함
+  //  · 토지 기준 행(r.type1: 단독/다가구·전원주택·상가주택·재개발)은 동네 토지 평당가 기준(type1PreFilterPass)
+  //  · 빌라류는 실거래추정가 대비 AUTO25_MIN_RH_DISCOUNT(-30%) 보다 덜 싼 매물(표시 비율 > -30.0%) 또는 실거래추정가 없음(표본 부족 '-')
   // rh_estimate.json 이 아직/실패로 없으면 실거래 조건은 건너뛰고 평수 조건만 본다.
   function auto25PreFilterPass(r) {
     if (!r) return false;
     if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false; // 읍·면·리는 동·가 매물만 남긴다
     if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;
     if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
+    if (r.metroFixed && !rowAge15Pass(r)) return false;   // 사용승인일 15년 이상(2012년 이하 준공)만
+    if (r.type1) return type1PreFilterPass(r);            // 단독/다가구·전원주택·상가주택·재개발: 토지 평당가 기준
     if (!rhData || !rhData.data) return true;
     const est = rhEstimateManwonFor(r);
     if (!(est > 0)) return false;
@@ -821,8 +889,22 @@
       + (monthsTxt ? ` (${monthsTxt})` : '');
   }
 
+  // 토지 기준 행(단독·다가구·전원주택·상가주택·재개발) 실거래추정 셀 — 동네 토지 평당가 중간값 × 대지 평수 = 추정가, 호가 ÷ 추정가 = 할인율
+  function landEstimateCellHtml(r) {
+    const b = r && r.landBench;
+    if (!b) return `<span class="rh-none" title="동네 토지 평당가 표본이 없어 추정하지 못했습니다">-</span>`;
+    const pyeong = Number(r.pyeong) || 0;
+    const est = Math.round(b.med * pyeong);
+    const d = rhDiffInfo(r.priceManwon, est);
+    if (!d) return `<span class="rh-none" title="토지 평당가 표본 부족">-</span>`;
+    const medTxt = formatGongsiManwon(Math.round(b.med));
+    const bucketTxt = b.bucket === 'all' ? '전체' : b.bucket;
+    const tip = `${r.guName || ''} ${r.dongShort || ''} 동네 토지 평당가 ${medTxt} (${bucketTxt} ${b.n}건 중간값 · 전체 ${b.allN}건 ${formatGongsiManwon(Math.round(b.allMed))}) × 대지 ${pyeong}평 = 추정 ${formatGongsiManwon(est)} · 호가 ${formatGongsiManwon(r.priceManwon)}${r.landShareNote ? ' · ' + r.landShareNote : ''}`;
+    return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">${escHtml(rhFormatEok(est))}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
+  }
+
   function rhCellHtml(r) {
-    if (r && r.type1) return `<span class="rh-none" title="단독·다가구는 토지 평당가 기준으로 봅니다">-</span>`;
+    if (r && r.type1) return landEstimateCellHtml(r);
     if (!rhData) {
       if (rhError) return `<span class="rh-none" title="${escHtml('실거래 통계를 불러오지 못했습니다 · ' + rhError)}">-</span>`;
       return `<span class="rh-wait">불러오는 중…</span>`;
@@ -1199,6 +1281,63 @@
     });
   }
 
+  // 상세 페이지 HTML에서 방·욕실 수 추출 — 구조화 필드(roomCount·bathRoomCount) 우선, 없으면 '방수/욕실수 3/1개' 문구 → 중개사 설명
+  function extractRoomsBathFromDetailHtml(html, desc) {
+    const s = String(html || '');
+    let rooms = 0, baths = 0;
+    const rm = s.match(/\\?"roomCount\\?"\s*:\s*"?(\d+)"?/);
+    const bm = s.match(/\\?"bathRoomCount\\?"\s*:\s*"?(\d+)"?/);
+    if (rm) rooms = parseInt(rm[1], 10) || 0;
+    if (bm) baths = parseInt(bm[1], 10) || 0;
+    if (!(rooms > 0)) {
+      const plain = s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+      const lbl = plain.match(/방\s*수\s*\/\s*욕실\s*수\s*(\d+)\s*\/\s*(\d+)\s*개?/);
+      if (lbl) {
+        rooms = parseInt(lbl[1], 10) || 0;
+        if (!(baths > 0)) baths = parseInt(lbl[2], 10) || 0;
+      }
+    }
+    if (rooms > 0 && baths > 0) return `${rooms}/${baths}`;
+    if (rooms > 0) return `${rooms}/-`;
+    if (desc) {
+      const fromDesc = extractRoomsBath(desc);
+      if (fromDesc && fromDesc !== '-') return fromDesc;
+    }
+    return '';
+  }
+
+  // 표 행의 방/욕실 수가 '-' 이거나 욕실이 '-' (N/-) 일 때 상세 페이지에서 읽은 값으로 채운다
+  function backfillRoomsBath(articleNo, value) {
+    if (!articleNo || !value || value === '-') return;
+    const parts = String(value).split('/');
+    const newRooms = parseInt(parts[0], 10) || 0;
+    const newBath = (parts[1] && parts[1] !== '-') ? (parseInt(parts[1], 10) || 0) : 0;
+    if (!(newRooms > 0)) return;
+    let touched = false;
+    const upd = (r) => {
+      if (!r || r.articleNo !== articleNo) return;
+      const cur = String(r.roomsBath || '-');
+      const m = cur.match(/^(\d+)\/(\d+|-)$/);
+      const curRooms = m ? (parseInt(m[1], 10) || 0) : 0;
+      const curBath = (m && m[2] !== '-') ? (parseInt(m[2], 10) || 0) : 0;
+      let out = '';
+      if (!(curRooms > 0)) out = `${newRooms}/${newBath > 0 ? newBath : '-'}`;
+      else if (!(curBath > 0) && newBath > 0 && curRooms === newRooms) out = `${curRooms}/${newBath}`;
+      if (!out || out === cur) return;
+      r.roomsBath = out;
+      touched = true;
+    };
+    auto25Map.forEach(upd);
+    lastRows.forEach(upd);
+    if (!touched) return;
+    lastRows.forEach((r, idx) => {
+      if (r.articleNo !== articleNo) return;
+      const tr = rowElByIndex(idx);
+      const td = tr && tr.querySelector('td.c-room');
+      if (td) td.innerHTML = escHtml(r.roomsBath);
+    });
+  }
+
   async function loadDetailDescription(articleNo) {
     if (!articleNo || detailDescCache.has(articleNo)) return;
     try {
@@ -1210,6 +1349,8 @@
       if (!node) node = doc.querySelector('span[class*="description"]');
       const desc = node ? (node.textContent || '').replace(/\s+/g, ' ').trim() : '';
       detailDescCache.set(articleNo, desc);
+      const roomsBathDetail = extractRoomsBathFromDetailHtml(html, desc);
+      if (roomsBathDetail) backfillRoomsBath(articleNo, roomsBathDetail);
       if (desc) refreshTagCells(articleNo);
     } catch (e) { /* 상세 설명은 보조 정보라 실패해도 무시 */ }
   }
@@ -1315,7 +1456,7 @@
         renderPanel(cachedRawRows);
       }
     }
-    const targets = lastRows.filter(r => r.articleNo && !gongsiSettled(r.articleNo));
+    const targets = lastRows.filter(r => r.articleNo && !r.type1 && !gongsiSettled(r.articleNo));
     if (!targets.length) return;
 
     gongsiRunning = true;
@@ -1353,21 +1494,37 @@
     return String(v).split(/[-~,]/).map(s => s.trim()).filter(Boolean);
   }
 
-  // 현재 페이지 주소의 필터(거래유형·매물유형·가격)를 그대로 가져온다. 없으면 기본값(매매·빌라/연립·1.5억 이하)
+  // 수도권 3개 버튼(서울·경기·인천) 고정 필터 — 화면 URL 필터와 상관없이 항상 이 값으로 조회한다.
+  //  매매(A1) · 빌라=연립 A05·다세대 A06·도시형생활주택 A07·빌라 C02 · 재개발 F01 · 단독/다가구 C03 · 전원주택 C04 · 상가주택 D05
+  //  매매가 1억 1,000만 원 이하 · 사용승인일 15년 이상(approvalElapsedYear min 15 = 경과연수 15년 이상)
   function buildAuto25Filter() {
-    const sp = new URLSearchParams(location.search);
-    const tradeTypes = auto25ListParam(sp.get('tradeTypes'));
-    const realEstateTypes = auto25ListParam(sp.get('realEstateTypes'));
-    const filter = {
-      tradeTypes: tradeTypes.length ? tradeTypes : ['A1'],
-      realEstateTypes: realEstateTypes.length ? realEstateTypes : ['A05', 'A06', 'A07', 'C02'],
-      dealPrice: auto25RangeParam(sp.get('dealPrice')) || { max: 150000000 }
+    return {
+      tradeTypes: ['A1'],
+      realEstateTypes: METRO_FIXED_TYPES.slice(),
+      dealPrice: { max: METRO_FIXED_PRICE_WON },
+      approvalElapsedYear: { min: METRO_MIN_APPROVAL_ELAPSED_YEAR }
     };
-    const warrantyPrice = auto25RangeParam(sp.get('warrantyPrice'));
-    const rentPrice = auto25RangeParam(sp.get('rentPrice'));
-    if (warrantyPrice) filter.warrantyPrice = warrantyPrice;
-    if (rentPrice) filter.rentPrice = rentPrice;
-    return filter;
+  }
+
+  // 수도권 3개 버튼 행 준비: 고정 조건 표시 + 단독/다가구·전원주택·상가주택·재개발 행은 토지 평당가 기준(type1) 행으로 바꾼다
+  function prepareMetroFixedRow(r) {
+    if (!r) return false;
+    r.metroFixed = true;
+    r.priceCapManwon = Math.round(METRO_FIXED_PRICE_WON / 10000);
+    const rt = String(r.realEstateType || '').toUpperCase();
+    if (METRO_LAND_TYPES.indexOf(rt) >= 0) {
+      r.type1 = true;
+      const ls = landSaleFromRow(r);
+      if (!ls.ok) return false;   // 전유부 보정 불가·층/호실 부분 매매는 표시하지 않는다
+      if (!(ls.landSqm > 0)) return false;
+      r.landAreaSqm = ls.landSqm;
+      r.pyeong = +(ls.landSqm / 3.305785).toFixed(1);
+      if (!(r.pyeong > 0)) return false;
+      r.perPyeong = Math.round(r.priceManwon / r.pyeong);
+      r.type1Kind = type1KindOfRow(r);
+      r.landShareNote = ls.note || '';
+    }
+    return true;
   }
 
   function auto25RowFromItem(item, guName, sido) {
@@ -1411,17 +1568,18 @@
       else if (target) floor = `${target}층`;
     }
 
-    // 연식(2자리 연도) — buildingConjunctionDate(YYYYMMDD) 또는 approvalElapsedYear
+    // 연식(2자리 연도) — buildingConjunctionDate(YYYYMMDD) 또는 approvalElapsedYear(경과연수)
     const bi = info.buildingInfo || {};
     let yearBuilt = '-';
+    const elapsedRaw = (bi.approvalElapsedYear != null ? bi.approvalElapsedYear : detail.approvalElapsedYear);
+    const elapsedNum = Number(elapsedRaw);
+    const approvalElapsedYear = (elapsedRaw != null && elapsedRaw !== '' && Number.isFinite(elapsedNum)) ? elapsedNum : null;
     const ymd = bi.buildingConjunctionDate || bi.useApprovalDate || detail.useApprovalDate || info.useApprovalDate || detail.buildingConjunctionDate || '';
     const ym = String(ymd).match(/(?:19|20)\d{2}/);
     if (ym) {
       yearBuilt = ym[0].slice(2);
-    } else {
-      const elapsedRaw = (bi.approvalElapsedYear != null ? bi.approvalElapsedYear : detail.approvalElapsedYear);
-      const elapsed = Number(elapsedRaw);
-      if (elapsedRaw != null && Number.isFinite(elapsed)) yearBuilt = String((new Date().getFullYear() - elapsed) % 100).padStart(2, '0');
+    } else if (approvalElapsedYear != null) {
+      yearBuilt = String((new Date().getFullYear() - approvalElapsedYear) % 100).padStart(2, '0');
     }
 
     const text = [info.articleName, info.complexName, info.nonComplexBuildingName, detail.articleFeatureDescription, detail.floorInfo]
@@ -1443,6 +1601,14 @@
       dongRaw = /(동|가)$/.test(dn) ? dn : (dongRaw || dn);
     }
     const dong = dongRaw || '-';
+
+    // 매물 유형(실측 코드: A05 연립·A06 다세대·A07 도생·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택)
+    const rt = String(info.realEstateType || (info.type && info.type.realEstateType) || '').toUpperCase();
+    // 층 정보: targetFloor(부분 매매 판별) · totalFloor(총 층수)
+    const targetFloor = (fd && fd.targetFloor != null) ? String(fd.targetFloor).trim() : '';
+    const totalFloorRaw = (fd && fd.totalFloor != null && fd.totalFloor !== '') ? fd.totalFloor
+      : ((fd && fd.groundTotalFloor != null && fd.groundTotalFloor !== '-' && fd.groundTotalFloor !== '') ? fd.groundTotalFloor : 0);
+    const totalFloor = Number(totalFloorRaw) || 0;
 
     return {
       id: articleNo,
@@ -1466,7 +1632,11 @@
       floorSqm,
       supplySqm,
       contractSqm,
-      realEstateType: info.realEstateType || (info.type && info.type.realEstateType) || '',
+      realEstateType: rt,
+      approvalElapsedYear,
+      targetFloor,
+      totalFloor,
+      landShareNote: '',
       buildingType: info.buildingType || (info.articleDetail && info.articleDetail.buildingType) || '',
       articleName: info.articleName || '',
       articleNo,
@@ -1665,6 +1835,8 @@
 
     // 사전 필터(10평 이상 · 실거래추정가 대비 -30% 이하)에는 실거래 통계가 필요하다 — 첫 구를 조회하기 전에 한 번 받아 둔다
     if (!rhData) { try { await ensureRhData(); } catch (e) { /* 통계를 못 받으면 실거래 조건 없이 진행 */ } }
+    // 단독/다가구·전원주택·상가주택·재개발 행은 토지 평당가 통계(sh_estimate.json)로 비교한다
+    if (!shData) { try { await ensureShData(); } catch (e) { /* 통계를 못 받으면 토지 기준 행은 표본 없음으로 걸러진다 */ } }
     if (mySession !== auto25Session) return;
 
     const filterBase = buildAuto25Filter();
@@ -1690,6 +1862,7 @@
         const r = auto25RowFromItem(it, gu.name, gu.sido || region.sido);
         if (!r) return;
         if (auto25Map.has(r.articleNo)) return; // articleNo 중복 제거
+        if (!prepareMetroFixedRow(r)) return;   // 고정 조건 행 준비(단독/다가구 등은 토지 평당가 기준·부분 매매 거르기)
         if (!auto25PreFilterPass(r)) return;   // 10평 미만 · 실거래추정 -30% 이하 아님 · 표본 부족 → 조용히 건너뜀 (공시가 API 호출도 안 함)
         auto25Map.set(r.articleNo, r);
         if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) auto25Hidden.add(r.articleNo);
@@ -1703,6 +1876,7 @@
       let lookedInGu = 0;
       for (const t of targets) {
         if (auto25Stop || mySession !== auto25Session) break;
+        if (t.type1) continue;   // 단독/다가구·전원주택·상가주택·재개발은 호별 공시가가 없어 조회를 건너뛴다
         await lookupGongsiForArticle(t.articleNo, t);
         if (mySession !== auto25Session) return;
         applyAuto25Filter(t);
@@ -1800,16 +1974,15 @@
         r.priceCapManwon = Math.round(capWon / 10000);
         if (isType1) {
           r.type1 = true;
-          const areaSqm = r.landSqm > 0 ? r.landSqm
-            : (r.floorSqm > 0 ? r.floorSqm
-              : (r.exclusiveSqm > 0 ? r.exclusiveSqm
-                : (r.supplySqm > 0 ? r.supplySqm : r.contractSqm)));
-          if (!(areaSqm > 0)) return;
-          r.landAreaSqm = areaSqm;
-          r.pyeong = +(areaSqm / 3.305785).toFixed(1);
+          const ls = landSaleFromRow(r);   // 전유부가 있으면 전유부 비율만큼의 대지지분, 층/호실 부분 매매는 표시하지 않음
+          if (!ls.ok) return;
+          if (!(ls.landSqm > 0)) return;
+          r.landAreaSqm = ls.landSqm;
+          r.pyeong = +(ls.landSqm / 3.305785).toFixed(1);
           if (!(r.pyeong > 0)) return;
           r.perPyeong = Math.round(r.priceManwon / r.pyeong);
           r.type1Kind = type1KindOfRow(r);
+          r.landShareNote = ls.note || '';
           if (!type1PreFilterPass(r)) return;
           auto25Map.set(r.articleNo, r);
         } else {
@@ -2233,7 +2406,7 @@
         <tr class="${rowCls}" data-idx="${i}"${titleAttr}>
           <td class="c-dong">${escHtml(r.dongShort || r.dong)}${isTypeMode && isCoreDong(r.dongShort || r.dong) ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : ''}</td>
           <td class="c-num">${r.pyeong.toFixed(1)}평</td>
-          <td class="c-num c-pp">${r.perPyeong.toLocaleString()}</td>
+          <td class="c-num c-pp"${r.type1 ? ` title="${escHtml('토지 평당가 · 매매가 ÷ 대지 평수' + (r.landShareNote ? ' (' + r.landShareNote + ')' : ''))}"` : ''}>${r.perPyeong.toLocaleString()}</td>
           <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
           <td class="c-gongsi">${gongsiCellHtml(r)}</td>
           <td class="c-rh">${rhCellHtml(r)}</td>
@@ -2296,10 +2469,10 @@
               <tr>
                 <th class="c-dong">동</th>
                 <th class="c-num">평수</th>
-                <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">${isTypeMode ? '할인율' : '평당가'} ${ascSort ? '▲' : '▼'}</th>
+                <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">평당가 ${ascSort ? '▲' : '▼'}</th>
                 <th class="c-num">가격</th>
-                <th class="c-gongsi-h" title="${isType1Mode ? '동네 토지 평당가 중간값 대비 매물 토지 평당가 (음수 = 싼 편)' : '네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가'}">${isType1Mode ? '토지 평당가' : '공시가 · 비율'}</th>
-                <th class="c-rh-h" title="${escHtml(rhHeaderTitle())}">실거래추정</th>
+                <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -)">공시가 · 비율</th>
+                <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편)' : rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
                 <th class="c-num">연식</th>
                 <th class="c-num">방/욕</th>
@@ -2379,12 +2552,34 @@
   // 유형1·유형3 전국 핵심지 버튼 2종 (네이버 그린 라이트 아웃라인)
   const TYPE_BTN_DEFS = [
     {
-      key: 'type3', id: 'custom-villa-type3', text: TYPE3_NAME,
-      title: '유형3 전국 핵심지 — 서울 25개구 + 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 구를 순서대로 돌며 다세대·연립·도시형생활주택 매물을 모읍니다 (수도권 1억 1,000만 이하 · 비수도권 2억 2,000만 이하 · 전용 10평 이상 · 공시가 비율 130% 이하 · 실거래추정가 대비 -30% 이하 · ⭐ 선호 핵심지 44곳 최상단 정렬 · 다시 누르면 중지)'
+      key: 'type1', id: 'custom-villa-type1', text: TYPE1_NAME,
+      title: [
+      '유형1 · 단독·다가구·상가주택 — 지방 핵심 8개 시 해당 구와 서울 25개구(총 73개 구)를 순서대로 돌며 단독/다가구·상가주택 매물을 토지 평당가 기준으로 모읍니다.',
+      '■ 지역: 지방 핵심 8개 시 48개 구 + 서울 25개구 = 73개 구 — 부산 16: 부산진구·동구·남구·동래구·연제구·수영구·해운대구·중구·서구·영도구·북구·사하구·금정구·강서구·사상구·기장군 · 대구 9: 수성구·달서구·중구·동구·서구·남구·북구·달성군·군위군 · 광주 5: 남구·동구·서구·북구·광산구 · 대전 5: 유성구·서구·중구·동구·대덕구 · 울산 5: 남구·중구·동구·북구·울주군 · 세종 1: 세종시 · 전주 2: 덕진구·완산구 · 창원 5: 성산구·마산합포구·의창구·마산회원구·진해구 · 서울 25: 종로구·중구·용산구·성동구·광진구·동대문구·중랑구·성북구·강북구·도봉구·노원구·은평구·서대문구·마포구·양천구·강서구·구로구·금천구·영등포구·동작구·관악구·서초구·강남구·송파구·강동구',
+      '■ 거래·유형: 매매 / 단독/다가구(C03)·상가주택(D05) — 평당가는 토지 평당가(매매가 ÷ 대지 평수)',
+      '■ 가격: 수도권(서울) 1억 1,000만 원 이하 · 비수도권 2억 2,000만 원 이하',
+      '■ 연식: 제한 없음',
+      '■ 면적·동: 대지 10평 이상 · 읍·면·리 매물은 뺌 · 건물 통매매가 아니면(전유부 있음) 전체 대지가 아니라 전유부 비율만큼의 대지지분으로 계산 · 층/호실 부분 매매(B1·3층 등)는 표에 넣지 않음',
+      '■ 시세·공시가 기준: 동네 토지 평당가 중간값 700만 원 초과 지역만 · 매물 토지 평당가가 동네 기준 대비 -30% 이하 · 공시가·비율은 - (단독·다가구·상가주택은 호별 공시가 미제공) · 실거래추정 = 동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 대지 평수',
+      '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 수도권 3개 버튼과 달리 경기·인천 없이 서울+지방 핵심지만 돌고, 빌라·연립·도생·재개발·전원주택은 안 보고 단독/다가구·상가주택만 봅니다. 비수도권은 2억 2,000만까지, 연식 제한 없음, 토지 평당가 기준입니다.'
+    ].join('\n')
     },
     {
-      key: 'type1', id: 'custom-villa-type1', text: TYPE1_NAME,
-      title: '유형1 단독·다가구 — 서울 25개구 + 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 구를 순서대로 돌며 단독·다가구·상가주택 매물을 모읍니다 (수도권 1억 1,000만 이하 · 비수도권 2억 2,000만 이하 · 대지 10평 이상 · 동네 토지 평당가 700만 초과 지역 · 동네 토지 평당가 중간값 대비 -30% 이하 · ⭐ 선호 핵심지 44곳 최상단 정렬 · 다시 누르면 중지)'
+      key: 'type3', id: 'custom-villa-type3', text: TYPE3_NAME,
+      title: [
+      '유형3 · 다세대·연립·도시형생활주택 — 지방 핵심 8개 시 해당 구와 서울 25개구(총 73개 구)를 순서대로 돌며 빌라·연립·다세대·도시형생활주택 매물을 모읍니다.',
+      '■ 지역: 지방 핵심 8개 시 48개 구 + 서울 25개구 = 73개 구 — 부산 16: 부산진구·동구·남구·동래구·연제구·수영구·해운대구·중구·서구·영도구·북구·사하구·금정구·강서구·사상구·기장군 · 대구 9: 수성구·달서구·중구·동구·서구·남구·북구·달성군·군위군 · 광주 5: 남구·동구·서구·북구·광산구 · 대전 5: 유성구·서구·중구·동구·대덕구 · 울산 5: 남구·중구·동구·북구·울주군 · 세종 1: 세종시 · 전주 2: 덕진구·완산구 · 창원 5: 성산구·마산합포구·의창구·마산회원구·진해구 · 서울 25: 종로구·중구·용산구·성동구·광진구·동대문구·중랑구·성북구·강북구·도봉구·노원구·은평구·서대문구·마포구·양천구·강서구·구로구·금천구·영등포구·동작구·관악구·서초구·강남구·송파구·강동구',
+      '■ 거래·유형: 매매 / 빌라·연립·다세대·도시형생활주택(도생) — A05 연립·A06 다세대·A07 도시형생활주택·C02 빌라',
+      '■ 가격: 수도권(서울) 1억 1,000만 원 이하 · 비수도권 2억 2,000만 원 이하',
+      '■ 연식: 제한 없음',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌',
+      '■ 시세·공시가 기준: 실거래추정 -30% 이하 (국토부 연립·다세대 실거래 중간값 × 전용면적, 전국 3단 키까지) · 공시가 비율 130% 이하 (공시가 없음 포함) · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 수도권 3개 버튼과 달리 경기·인천 없이 서울+지방 핵심지만 돌고, 빌라·연립·도생만 보며 재개발·단독/다가구·전원주택·상가주택은 안 봅니다. 비수도권은 2억 2,000만까지, 연식 제한 없음, 공시가 130% 이하 기준입니다.'
+    ].join('\n')
     }
   ];
   TYPE_BTN_DEFS.forEach((def) => {
@@ -2403,10 +2598,54 @@
 
   // 지역 자동 순회 버튼 3종 (네이버 그린 아웃라인 · 실행 중인 버튼만 빨간 ■ 중지)
   const AUTO25_BTN_TITLES = {
-    seoul: '서울 25개구를 순서대로 돌며 매물을 한 표에 모읍니다 (전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 매물만 표에 넣음 · 다시 누르면 중지)',
-    incheon: '인천 11개 구·군을 순서대로 돌며 매물을 한 표에 모읍니다 (전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 매물만 표에 넣음 · 다시 누르면 중지)',
-    gyeonggi: '경기 47개 시·군·구를 순서대로 돌며 매물을 한 표에 모읍니다 (전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 매물만 표에 넣음 · 다시 누르면 중지)'
+    seoul: [
+      '서울 25개구 자동 — 서울 25개 구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 서울 25개구 — 종로구·중구·용산구·성동구·광진구·동대문구·중랑구·성북구·강북구·도봉구·노원구·은평구·서대문구·마포구·양천구·강서구·구로구·금천구·영등포구·동작구·관악구·서초구·강남구·송파구·강동구 (25개)',
+      '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
+      '■ 가격: 매매가 1억 1,000만 원 이하',
+      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 유형1·유형3과 달리 서울+경기+인천 수도권을 전부 돌고, 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 보며, 사용승인일 15년 이상·1.1억 이하 고정 필터입니다.'
+    ].join('\n'),
+    incheon: [
+      '인천 11개 자동 — 인천 11개 구·군을 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 인천 11개 구·군 — 강화군·검단구·계양구·남동구·미추홀구·부평구·서해구·연수구·영종구·옹진군·제물포구 (11개)',
+      '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
+      '■ 가격: 매매가 1억 1,000만 원 이하',
+      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 서울·경기 없이 인천 11개 구·군만 돌고, 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 보며, 사용승인일 15년 이상·1.1억 이하 고정 필터입니다.'
+    ].join('\n'),
+    gyeonggi: [
+      '경기 47개 자동 — 경기 47개 시·군·구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 경기 47개 시·군·구 — 가평군·고양시 덕양구·고양시 일산동구·고양시 일산서구·과천시·광명시·광주시·구리시·군포시·김포시·남양주시·동두천시·부천시 소사구·부천시 오정구·부천시 원미구·성남시 분당구·성남시 수정구·성남시 중원구·수원시 권선구·수원시 영통구·수원시 장안구·수원시 팔달구·시흥시·안산시 단원구·안산시 상록구·안성시·안양시 동안구·안양시 만안구·양주시·양평군·여주시·연천군·오산시·용인시 기흥구·용인시 수지구·용인시 처인구·의왕시·의정부시·이천시·파주시·평택시·포천시·하남시·화성시 동탄구·화성시 만세구·화성시 병점구·화성시 효행구 (47개)',
+      '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
+      '■ 가격: 매매가 1억 1,000만 원 이하',
+      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 서울·인천 없이 경기 47개 시·군·구만 돌고, 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 보며, 사용승인일 15년 이상·1.1억 이하 고정 필터입니다.'
+    ].join('\n')
   };
+  const COLLECT_BTN_TITLE = [
+      '매물 수집 — 지금 화면에 보이는 매물 카드를 아래로 끝까지 스크롤하며 읽어 표로 모읍니다.',
+      '■ 지역: 현재 보고 있는 지도·목록 화면 범위 그대로 (구·군 자동 순회 없음)',
+      '■ 거래·유형: 화면에 걸려 있는 네이버 필터 그대로',
+      '■ 가격: 화면 필터 그대로 (자동 가격 상한 없음)',
+      '■ 연식: 제한 없음',
+      '■ 면적·동: 화면에 보이는 매물 그대로 (10평·읍·면·리 자동 필터 없음)',
+      '■ 시세·공시가 기준: 자동 필터 없음 — 모든 매물을 표에 넣고, 수집이 끝나면 공시가를 차례로 조회해 공시가·비율(호가 ÷ 공시가)과 실거래추정(연립·다세대 실거래 중간값 기준 참고)을 표시',
+      '■ 사용법: 누르면 최대 250건까지 스크롤 수집 → 끝나면 공시가 순차조회 자동 시작 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 자동 순회·고정 필터가 없어 지금 화면의 매물을 걸러내지 않고 전부 표시합니다.'
+    ].join('\n');
   // 왼쪽부터 서울 · 경기 · 인천 순으로 배치 (오른쪽 끝은 기존처럼 매물 수집)
   ['seoul', 'gyeonggi', 'incheon'].forEach((key) => {
     const region = REGION_SETS[key];
@@ -2426,6 +2665,7 @@
   const btn = document.createElement('button');
   btn.id = 'custom-villa-collector';
   btn.textContent = '매물 수집';
+  btn.title = COLLECT_BTN_TITLE;
   btn.style.cssText = `
     background: #03c75a; color: #ffffff; border: none; border-radius: 10px;
     padding: 10px 15px; font-weight: 700; font-size: 12.5px; cursor: pointer;
