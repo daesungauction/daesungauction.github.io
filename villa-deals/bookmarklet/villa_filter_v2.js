@@ -7,6 +7,8 @@
   document.getElementById('custom-villa-autoscroll')?.remove();
   document.getElementById('custom-villa-panel')?.remove();
   document.getElementById('custom-villa-reopen-btn')?.remove();
+  document.getElementById('custom-villa-type3')?.remove();
+  document.getElementById('custom-villa-type1')?.remove();
 
   let ascSort = true;
   let lastRows = [];
@@ -66,13 +68,99 @@
     { name: '화성시 만세구', code: '4159100000' }, { name: '화성시 병점구', code: '4159500000' },
     { name: '화성시 효행구', code: '4159300000' }
   ];
+
+  // ── 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 구 ──
+  // 코드는 fin.land.naver.com `front-api/v1/legalDivision/subInfoList`(GUN) 실측값 (LAWD 5자리 + 00000)
+  // 핵심지(⭐)가 속한 구를 앞쪽에 둬서 먼저 훑는다.
+  const BUSAN_GU = [
+    { name: '부산진구', code: '2623000000' }, { name: '동구', code: '2617000000' },
+    { name: '남구', code: '2629000000' }, { name: '동래구', code: '2626000000' },
+    { name: '연제구', code: '2647000000' }, { name: '수영구', code: '2650000000' },
+    { name: '해운대구', code: '2635000000' }, { name: '중구', code: '2611000000' },
+    { name: '서구', code: '2614000000' }, { name: '영도구', code: '2620000000' },
+    { name: '북구', code: '2632000000' }, { name: '사하구', code: '2638000000' },
+    { name: '금정구', code: '2641000000' }, { name: '강서구', code: '2644000000' },
+    { name: '사상구', code: '2653000000' }, { name: '기장군', code: '2671000000' }
+  ];
+  const DAEGU_GU = [
+    { name: '수성구', code: '2726000000' }, { name: '달서구', code: '2729000000' },
+    { name: '중구', code: '2711000000' }, { name: '동구', code: '2714000000' },
+    { name: '서구', code: '2717000000' }, { name: '남구', code: '2720000000' },
+    { name: '북구', code: '2723000000' }, { name: '달성군', code: '2771000000' },
+    { name: '군위군', code: '2772000000' }
+  ];
+  const GWANGJU_GU = [
+    { name: '남구', code: '1227000000' }, { name: '동구', code: '1221000000' },
+    { name: '서구', code: '1224000000' }, { name: '북구', code: '1230000000' },
+    { name: '광산구', code: '1233000000' }
+  ];
+  const DAEJEON_GU = [
+    { name: '유성구', code: '3020000000' }, { name: '서구', code: '3017000000' },
+    { name: '중구', code: '3014000000' }, { name: '동구', code: '3011000000' },
+    { name: '대덕구', code: '3023000000' }
+  ];
+  const ULSAN_GU = [
+    { name: '남구', code: '3114000000' }, { name: '중구', code: '3111000000' },
+    { name: '동구', code: '3117000000' }, { name: '북구', code: '3120000000' },
+    { name: '울주군', code: '3171000000' }
+  ];
+  const SEJONG_GU = [{ name: '세종시', code: '3611000000' }];
+  const JEONJU_GU = [
+    { name: '전주시 덕진구', code: '5211300000' }, { name: '전주시 완산구', code: '5211100000' }
+  ];
+  const CHANGWON_GU = [
+    { name: '창원시 성산구', code: '4812300000' }, { name: '창원시 마산합포구', code: '4812500000' },
+    { name: '창원시 의창구', code: '4812100000' }, { name: '창원시 마산회원구', code: '4812700000' },
+    { name: '창원시 진해구', code: '4812900000' }
+  ];
+
+  // 공통 선호 핵심지 44곳 (동 이름)
+  const CORE_DONGS = new Set([
+    '다정동', '어진동', '나성동', '새롬동',
+    '도룡동', '둔산동', '전민동', '문지동', '신성동',
+    '죽전동', '감삼동', '삼덕동', '대봉동', '범어동', '만촌동', '연호동', '대흥동',
+    '봉선동',
+    '장동', '만성동',
+    '용호동', '상남동',
+    '옥동', '신정동',
+    '남포동', '좌천동', '수정동', '초량동', '중앙동', '문현동', '온천동', '명륜동', '거제동', '연산동',
+    '부암동', '양정동', '부전동', '범전동', '전포동', '민락동', '대연동', '남천동', '우동', '중동'
+  ]);
+
+  // 유형 1·3 전국 핵심지 버튼 공통 순회 범위: 지방 핵심 8개 시 해당 구 + 서울 25개구
+  const CORE_CITY_GROUPS = [
+    { sido: '부산', units: BUSAN_GU },
+    { sido: '대구', units: DAEGU_GU },
+    { sido: '광주', units: GWANGJU_GU },
+    { sido: '대전', units: DAEJEON_GU },
+    { sido: '울산', units: ULSAN_GU },
+    { sido: '세종', units: SEJONG_GU },
+    { sido: '전북', units: JEONJU_GU },
+    { sido: '경남', units: CHANGWON_GU }
+  ];
+  const CORE_SCOPE_UNITS = CORE_CITY_GROUPS.reduce((acc, g) => {
+    g.units.forEach(u => acc.push({ name: u.name, code: u.code, sido: g.sido }));
+    return acc;
+  }, []).concat(SEOUL_GU.map(u => ({ name: u.name, code: u.code, sido: '서울' })));
+
+  const TYPE3_NAME = '유형3 전국 핵심지';
+  const TYPE1_NAME = '유형1 단독·다가구';
+  const TYPE3_TYPES = ['A05', 'A06', 'A07', 'C02'];   // 연립·다세대·도시형생활주택·빌라 (네이버 지도 '빌라' 필터 실측)
+  const TYPE1_TYPES = ['C03', 'D05'];                 // 단독/다가구·상가주택 (네이버 지도 필터 실측)
+  const PRICE_CAP_METRO_WON = 110000000;              // 수도권 1억 1,000만 이하
+  const PRICE_CAP_LOCAL_WON = 220000000;              // 비수도권 2억 2,000만 이하
+  const TYPE1_MIN_LAND_MED = 700;                     // 동별 토지 평당가 중간값 700만 초과 지역만
+  const TYPE1_MIN_DISCOUNT = -30;                     // 토지 평당가 중간값 대비 -30% 이하
+  const TYPE1_MIN_PYEONG = 10;                        // 대지면적(없으면 전용·연면적) 10평 이상
+  const METRO_SIDO = new Set(['서울', '인천', '경기']);
+
   const AUTO25_MAX_RATIO = 130;            // 자동 순회 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
   const AUTO25_MIN_RH_DISCOUNT = -30;      // 자동 순회 모드: 실거래추정가 대비 이 값(%) 이하로 싼 매물만 표시 (매매가 ≤ 추정가 × 0.70)
   const AUTO25_MIN_PYEONG = 10;            // 자동 순회 모드: 전용면적이 이 평수 이상인 매물만 표시 (약 33.06㎡)
   const REGION_SETS = {
-    seoul:    { key: 'seoul',    label: '서울', btnId: 'custom-villa-collector-25',       btnText: '서울 25개구 자동', progressLabel: '서울 25개구', units: SEOUL_GU },
-    incheon:  { key: 'incheon',  label: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 11개 자동',   progressLabel: '인천 11개',   units: INCHEON_GU },
-    gyeonggi: { key: 'gyeonggi', label: '경기', btnId: 'custom-villa-collector-gyeonggi', btnText: '경기 47개 자동',   progressLabel: '경기 47개',   units: GYEONGGI_GU }
+    seoul:    { key: 'seoul',    label: '서울', sido: '서울', btnId: 'custom-villa-collector-25',       btnText: '서울 25개구 자동', progressLabel: '서울 25개구', units: SEOUL_GU },
+    incheon:  { key: 'incheon',  label: '인천', sido: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 11개 자동',   progressLabel: '인천 11개',   units: INCHEON_GU },
+    gyeonggi: { key: 'gyeonggi', label: '경기', sido: '경기', btnId: 'custom-villa-collector-gyeonggi', btnText: '경기 47개 자동',   progressLabel: '경기 47개',   units: GYEONGGI_GU }
   };
   const REGION_KEYS = ['seoul', 'incheon', 'gyeonggi'];
   const auto25Map = new Map();             // articleNo → row (지역 누적, 중복 제거)
@@ -84,6 +172,14 @@
   let auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false, progressLabel: '서울 25개구' };
   let auto25CurRatio = 0;                  // 현재 구 내 진행 비율(0~1) — 공시가 순차조회 진행에 따라 상승
   let auto25Session = 0;                   // 순회 세션(일반 매물 수집을 시작하면 진행 중 순회를 무효화)
+  let auto25Program = 'metro';             // 진행 중/마지막 자동 모드: 'metro' | 'type3' | 'type1'
+
+  // 유형1 단독·다가구 토지 평당가 통계(sh_estimate.json) — 유형1 버튼을 처음 누를 때 한 번만 받는다
+  const SH_ESTIMATE_URL = 'https://daesungauction.github.io/villa-deals/data/sh_estimate.json';
+  let shData = null;
+  let shLoading = null;
+  let shAttempted = false;
+  let shError = '';
 
   // 공시가 조회 상태
   const gongsiCache = new Map();      // articleNo → { status, price, min, max, exact, prefix, hoNames, basis, reason, error }
@@ -337,6 +433,7 @@
     auto25Running = false;
     auto25Stop = false;
     auto25Mode = false;
+    auto25Program = 'metro';
     auto25Map.clear();
     auto25Hidden.clear();
     auto25Progress = { idx: 0, name: '', total: 0, done: false, stopped: false, progressLabel: '' };
@@ -439,6 +536,7 @@
   }
 
   function gongsiCellHtml(r) {
+    if (r && r.type1) return landPriceCellHtml(r);
     if (!r.articleNo) {
       return `<span class="gs-none" title="매물번호를 찾지 못했습니다. 목록에서 '매물목록 펼치기' 후 다시 수집해 주세요.">―</span>`;
     }
@@ -487,6 +585,14 @@
     return 'O';
   }
 
+  // rh_estimate.json 시도 키: 광주·전남은 통합특별시 키 '전남광주' 하나만 있다
+  function rhSidoNorm(sido) {
+    const s = String(sido == null ? '' : sido).trim();
+    if (!s) return '';
+    if (s === '광주' || s === '전남' || s === '전남광주') return '전남광주';
+    return s;
+  }
+
   function rhDongIndex() {
     if (rhDongMap) return rhDongMap;
     rhDongMap = new Map();
@@ -521,10 +627,21 @@
 
   function rhEstimateFor(r) {
     if (!rhData || !rhData.data) return null;
-    const gu = rhGuForRow(r);
     const dong = r.dongShort || r.dong || '';
-    if (!gu || !dong || dong === '-') return null;
-    const rec = rhData.data[gu + '|' + dong];
+    if (!dong || dong === '-') return null;
+    const sidoArg = arguments.length > 1 ? arguments[1] : '';
+    const sido = rhSidoNorm(sidoArg || r.sido || '');
+    let gu, key;
+    if (sido) {
+      gu = r.guName || rhGuForRow(r);
+      if (!gu) return null;
+      key = (sido === '서울' || sido === '인천' || sido === '경기') ? (gu + '|' + dong) : (sido + '|' + gu + '|' + dong);
+    } else {
+      gu = rhGuForRow(r);
+      if (!gu) return null;
+      key = gu + '|' + dong;
+    }
+    const rec = rhData.data[key];
     if (!rec) return null;
     const band = rhAreaBand(r.sqm);
     const age = rhAgeBand(r.yearBuilt);
@@ -580,6 +697,107 @@
     return v.split(' ').some(tok => /(?:읍|면|리)$/.test(tok));
   }
 
+  // 선호 핵심지(⭐) 판별 — 핵심 동 이름 그대로 또는 '남포동4가'·'삼덕동2가' 같은 숫자+가 변형도 같은 권역으로 본다
+  function isCoreDong(name) {
+    const v = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+    if (!v) return false;
+    if (CORE_DONGS.has(v)) return true;
+    for (const d of CORE_DONGS) {
+      if (v.length > d.length && v.startsWith(d) && /^\d+가$/.test(v.slice(d.length))) return true;
+    }
+    return false;
+  }
+
+  // 유형 모드 정렬용 할인율(%, 음수일수록 싸다)
+  function rowDiscountPct(r) {
+    if (!r) return 0;
+    if (r.type1) return Number.isFinite(r.landDiff) ? r.landDiff : 0;
+    const est = rhEstimateManwonFor(r);
+    if (!(est > 0)) return 0;
+    const d = rhDiffInfo(r.priceManwon, est);
+    return d ? d.diff : 0;
+  }
+
+  function shKeyForRow(r) {
+    if (!r) return '';
+    const sido = String(r.sido || '').trim();
+    const gu = String(r.guName || '').trim();
+    const dong = String(r.dongShort || r.dong || '').trim();
+    if (!sido || !gu || !dong || dong === '-') return '';
+    return sido + '|' + gu + '|' + dong;
+  }
+
+  function shRecForRow(r) {
+    if (!shData || !shData.data) return null;
+    const key = shKeyForRow(r);
+    if (!key) return null;
+    return shData.data[key] || null;
+  }
+
+  function type1KindOfRow(r) {
+    const bt = String((r && r.buildingType) || '').toUpperCase();
+    if (bt.indexOf('C0302') === 0) return '다가구';
+    if (bt.indexOf('C0301') === 0) return '단독';
+    const t = `${(r && r.articleName) || ''} ${(r && r.text) || ''}`;
+    if (/다가구/.test(t)) return '다가구';
+    if (/단독/.test(t)) return '단독';
+    return '';
+  }
+
+  // 동네 토지 평당가 기준: 단독/다가구 버킷 표본 3건 이상 우선 → 없으면 all.med
+  // 단, 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다.
+  function type1BenchForRow(r) {
+    const rec = shRecForRow(r);
+    if (!rec || !rec.all || !(Number(rec.all.med) > TYPE1_MIN_LAND_MED)) return null;
+    const kind = r.type1Kind || type1KindOfRow(r);
+    const order = kind === '다가구' ? ['다가구', '단독', 'all'] : ['단독', '다가구', 'all'];
+    for (const b of order) {
+      const x = rec[b];
+      if (x && x.n >= 3 && x.med > 0) {
+        return { med: Number(x.med), bucket: b, n: Number(x.n), allMed: Number(rec.all.med), allN: Number(rec.all.n || 0) };
+      }
+    }
+    return { med: Number(rec.all.med), bucket: 'all', n: Number(rec.all.n || 0), allMed: Number(rec.all.med), allN: Number(rec.all.n || 0) };
+  }
+
+  function type1PreFilterPass(r) {
+    if (!r || !r.type1) return false;
+    if (r.type1Evaluated) return !!r.type1Pass;
+    r.type1Evaluated = true;
+    r.type1Pass = false;
+    if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false;
+    if (!shData || !shData.data) return false;
+    const rec = shRecForRow(r);
+    if (!rec || !rec.all || !(Number(rec.all.med) > TYPE1_MIN_LAND_MED)) return false;
+    if (!(Number(r.landAreaSqm) > 0) || !(Number(r.pyeong) >= TYPE1_MIN_PYEONG)) return false;
+    if (!(r.priceManwon > 0)) return false;
+    if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
+    const bench = type1BenchForRow(r);
+    if (!bench) return false;
+    const listingPp = r.priceManwon / r.pyeong;
+    if (!(listingPp <= bench.med * 0.70)) return false; // 매물 토지 평당가 ≤ 동네 기준 × 0.70 (-30% 이하)
+    const diff = (listingPp - bench.med) / bench.med * 100;
+    const diffRounded = Math.round(diff * 10) / 10;
+    if (!(diffRounded <= TYPE1_MIN_DISCOUNT)) return false;
+    r.landBench = bench;
+    r.landDiff = diffRounded;
+    r.landPerPyeongExact = listingPp;
+    r.type1Pass = true;
+    return true;
+  }
+
+  function landPriceCellHtml(r) {
+    const b = r && r.landBench;
+    if (!b) return `<span class="gs-none" title="동네 토지 평당가 표본 부족">-</span>`;
+    const exact = Number(r.landPerPyeongExact) || (r.priceManwon / r.pyeong);
+    const d = rhDiffInfo(exact, b.med);
+    if (!d) return `<span class="gs-none">-</span>`;
+    const medTxt = formatGongsiManwon(Math.round(b.med));
+    const bucketTxt = b.bucket === 'all' ? '전체' : b.bucket;
+    const tip = `동네 토지 평당가 ${medTxt} (${bucketTxt} ${b.n}건 중간값 · 전체 ${b.allN}건 ${formatGongsiManwon(Math.round(b.allMed))}) · 매물 토지 평당가 ${Math.round(exact).toLocaleString()}만 · 호가 ÷ 대지면적`;
+    return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">동네 ${escHtml(medTxt)}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
+  }
+
   // 자동 순회 3개 모드(서울·경기·인천) 전용 사전 필터 — 표에 넣고 공시가를 조회하기 전에 여기서 먼저 거른다.
   //  · 읍·면·리 법정동 매물
   //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
@@ -589,6 +807,7 @@
     if (!r) return false;
     if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false; // 읍·면·리는 동·가 매물만 남긴다
     if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;
+    if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
     if (!rhData || !rhData.data) return true;
     const est = rhEstimateManwonFor(r);
     if (!(est > 0)) return false;
@@ -603,6 +822,7 @@
   }
 
   function rhCellHtml(r) {
+    if (r && r.type1) return `<span class="rh-none" title="단독·다가구는 토지 평당가 기준으로 봅니다">-</span>`;
     if (!rhData) {
       if (rhError) return `<span class="rh-none" title="${escHtml('실거래 통계를 불러오지 못했습니다 · ' + rhError)}">-</span>`;
       return `<span class="rh-wait">불러오는 중…</span>`;
@@ -648,6 +868,22 @@
       .catch(e => { rhError = (e && e.message) ? e.message : '불러오기 실패'; })
       .then(() => { rhLoading = null; refreshRhCells(); });
     return rhLoading;
+  }
+
+  // 유형1 단독·다가구: sh_estimate.json(국토부 단독·다가구 실거래 토지 평당가) 1회 lazy fetch
+  function ensureShData() {
+    if (shData || shAttempted) return shLoading;
+    shAttempted = true;
+    shLoading = fetch(SH_ESTIMATE_URL)
+      .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .then(j => {
+        if (!j || !j.data) throw new Error('형식 오류');
+        shData = j;
+        shError = '';
+      })
+      .catch(e => { shError = (e && e.message) ? e.message : '불러오기 실패'; })
+      .then(() => { shLoading = null; if (auto25Mode && auto25Program === 'type1') rerenderAuto25(); });
+    return shLoading;
   }
 
   function apiUrl(path) {
@@ -1134,7 +1370,7 @@
     return filter;
   }
 
-  function auto25RowFromItem(item, guName) {
+  function auto25RowFromItem(item, guName, sido) {
     if (!item) return null;
     // 목록 응답 항목은 { representativeArticleInfo, duplicatedArticleInfo } 묶음 형태
     const info = item.representativeArticleInfo || item;
@@ -1147,7 +1383,12 @@
     if (!(priceManwon > 0)) return null;
 
     const si = info.spaceInfo || {};
-    const sqm = Number(si.exclusiveSpace != null ? si.exclusiveSpace : (si.exclusiveArea != null ? si.exclusiveArea : 0)) || 0;
+    const exclusiveSqm = Number(si.exclusiveSpace != null ? si.exclusiveSpace : (si.exclusiveArea != null ? si.exclusiveArea : 0)) || 0;
+    const landSqm = Number(si.landSpace) || 0;
+    const floorSqm = Number(si.floorSpace) || 0;
+    const supplySqm = Number(si.supplySpace) || 0;
+    const contractSqm = Number(si.contractSpace) || 0;
+    const sqm = exclusiveSqm > 0 ? exclusiveSqm : (floorSqm > 0 ? floorSqm : (landSqm > 0 ? landSqm : (supplySqm > 0 ? supplySqm : contractSqm)));
     const pyeong = sqm > 0 ? +(sqm / 3.305785).toFixed(1) : 0;
     if (!(pyeong > 0)) return null;
     const perPyeong = Math.round(priceManwon / pyeong);
@@ -1206,6 +1447,7 @@
     return {
       id: articleNo,
       guName,
+      sido: sido || '',
       dong: `${guName} ${dong}`,
       dongShort: dong,
       rankDong: dong,
@@ -1219,6 +1461,14 @@
       virtual1FTag: v1.tag,
       virtual1FCues: v1.cues,
       sqm,
+      exclusiveSqm,
+      landSqm,
+      floorSqm,
+      supplySqm,
+      contractSqm,
+      realEstateType: info.realEstateType || (info.type && info.type.realEstateType) || '',
+      buildingType: info.buildingType || (info.articleDetail && info.articleDetail.buildingType) || '',
+      articleName: info.articleName || '',
       articleNo,
       text,
       el: null,
@@ -1234,8 +1484,14 @@
 
   function auto25VisibleRows() {
     const out = [];
+    const type1 = auto25Program === 'type1';
     auto25Map.forEach((r, no) => {
       if (auto25Hidden.has(no)) return;
+      if (type1) {
+        if (!type1PreFilterPass(r)) return; // 단독·다가구: 토지 평당가 조건 미달은 표에 넣지 않음
+        out.push(r);
+        return;
+      }
       if (!auto25PreFilterPass(r)) return; // 10평 미만 · 실거래추정 -30% 이하 아님 · 표본 부족은 표에 넣지 않음
       if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) return; // 130% 초과는 표에 넣지 않음 (숨김 목록 등록은 applyAuto25Filter가 담당)
       out.push(r);
@@ -1276,7 +1532,7 @@
     const stopBtn = document.getElementById('btn-stop-auto25');
     if (stopBtn) stopBtn.style.display = auto25Running ? '' : 'none';
     const gongsiBtn = document.getElementById('btn-gongsi-all');
-    if (gongsiBtn) gongsiBtn.style.display = auto25Running ? 'none' : '';
+    if (gongsiBtn) gongsiBtn.style.display = (auto25Running || (auto25Mode && auto25Program === 'type1')) ? 'none' : '';
     REGION_KEYS.forEach(key => {
       const region = REGION_SETS[key];
       const btnEl = document.getElementById(region.btnId);
@@ -1293,6 +1549,25 @@
         btnEl.style.border = '1.5px solid #03c75a';
       }
     });
+    const typeBtns = [
+      { key: 'type3', id: 'custom-villa-type3', text: TYPE3_NAME },
+      { key: 'type1', id: 'custom-villa-type1', text: TYPE1_NAME }
+    ];
+    typeBtns.forEach(t => {
+      const el = document.getElementById(t.id);
+      if (!el) return;
+      if (auto25Running && auto25Program === t.key) {
+        el.textContent = '■ 중지';
+        el.style.background = '#dc2626';
+        el.style.color = '#ffffff';
+        el.style.border = '1.5px solid #dc2626';
+      } else {
+        el.textContent = t.text;
+        el.style.background = '#ffffff';
+        el.style.color = '#02a84c';
+        el.style.border = '1.5px solid #03c75a';
+      }
+    });
     const prog = document.getElementById('villa-gongsi-progress');
     if (prog && (auto25Running || auto25Mode)) {
       const line = auto25ProgressLine();
@@ -1306,6 +1581,7 @@
 
   function applyAuto25Filter(r) {
     if (!auto25Mode || !r || !r.articleNo) return;
+    if (auto25Program === 'type1') return;
     if (auto25Hidden.has(r.articleNo)) return;
     if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) {
       auto25Hidden.add(r.articleNo);
@@ -1367,6 +1643,7 @@
     const region = REGION_SETS[key];
     const mySession = ++auto25Session;
     auto25Region = key;
+    auto25Program = 'metro';
     auto25Mode = true;
     auto25Running = true;
     auto25Stop = false;
@@ -1410,7 +1687,7 @@
       if (auto25Stop) break;
 
       items.forEach(it => {
-        const r = auto25RowFromItem(it, gu.name);
+        const r = auto25RowFromItem(it, gu.name, gu.sido || region.sido);
         if (!r) return;
         if (auto25Map.has(r.articleNo)) return; // articleNo 중복 제거
         if (!auto25PreFilterPass(r)) return;   // 10평 미만 · 실거래추정 -30% 이하 아님 · 표본 부족 → 조용히 건너뜀 (공시가 API 호출도 안 함)
@@ -1442,6 +1719,132 @@
     if (mySession !== auto25Session) return;
 
     const stoppedEarly = auto25Stop && auto25Progress.idx < region.units.length;
+    auto25Running = false;
+    auto25Stop = false;
+    auto25Progress.done = true;
+    auto25Progress.stopped = stoppedEarly;
+    rerenderAuto25();
+    updateAuto25UI();
+  }
+
+  // ── 유형3 전국 핵심지 · 유형1 단독·다가구 자동 순회 ──
+  // 범위: 지방 핵심 8개 시 해당 구 + 서울 25개구 (CORE_SCOPE_UNITS)
+  async function runTypeAuto(kind) {
+    const isType1 = kind === 'type1';
+    if (auto25Running && auto25Program === kind) { auto25Stop = true; updateAuto25UI(); return; }
+    if (auto25Running) {
+      auto25Stop = true;
+      updateAuto25UI();
+      for (let i = 0; i < 100 && auto25Running; i++) await sleep(100);
+      if (auto25Running) { auto25Session++; auto25Running = false; }
+    }
+
+    const units = CORE_SCOPE_UNITS;
+    const mySession = ++auto25Session;
+    auto25Region = kind;
+    auto25Program = kind;
+    auto25Mode = true;
+    auto25Running = true;
+    auto25Stop = false;
+    auto25Map.clear();
+    auto25Hidden.clear();
+    auto25Progress = { idx: 0, name: '', total: units.length, done: false, stopped: false, progressLabel: isType1 ? TYPE1_NAME : TYPE3_NAME };
+    auto25CurRatio = 0;
+
+    if (gongsiRunning) {
+      gongsiStop = true;
+      for (let i = 0; i < 20 && gongsiRunning; i++) await sleep(100);
+    }
+    if (mySession !== auto25Session) return;
+
+    if (isMinimized) setMinimized(false);
+    pickedInfo = '';
+    rerenderAuto25();
+    updateAuto25UI();
+
+    // 사전 필터에 필요한 통계는 첫 구를 조회하기 전에 한 번만 받아 둔다
+    if (isType1) {
+      if (!shData) { try { await ensureShData(); } catch (e) { /* 통계를 못 받으면 표본 없음으로 진행 */ } }
+    } else {
+      if (!rhData) { try { await ensureRhData(); } catch (e) { /* 통계를 못 받으면 실거래 조건 없이 진행 */ } }
+    }
+    if (mySession !== auto25Session) return;
+
+    for (let i = 0; i < units.length; i++) {
+      if (auto25Stop || mySession !== auto25Session) break;
+      const gu = units[i];
+      const capWon = METRO_SIDO.has(gu.sido) ? PRICE_CAP_METRO_WON : PRICE_CAP_LOCAL_WON;
+      const filterBase = {
+        tradeTypes: ['A1'],
+        realEstateTypes: isType1 ? TYPE1_TYPES.slice() : TYPE3_TYPES.slice(),
+        dealPrice: { max: capWon }
+      };
+      auto25Progress.idx = i + 1;
+      auto25Progress.name = gu.name;
+      auto25CurRatio = 0;
+      updateAuto25UI();
+
+      let items = [];
+      try {
+        items = await fetchAuto25District(gu, filterBase);
+      } catch (e) {
+        items = [];
+      }
+      if (mySession !== auto25Session) return;
+      if (auto25Stop) break;
+
+      items.forEach(it => {
+        const r = auto25RowFromItem(it, gu.name, gu.sido);
+        if (!r) return;
+        if (auto25Map.has(r.articleNo)) return;
+        r.priceCapManwon = Math.round(capWon / 10000);
+        if (isType1) {
+          r.type1 = true;
+          const areaSqm = r.landSqm > 0 ? r.landSqm
+            : (r.floorSqm > 0 ? r.floorSqm
+              : (r.exclusiveSqm > 0 ? r.exclusiveSqm
+                : (r.supplySqm > 0 ? r.supplySqm : r.contractSqm)));
+          if (!(areaSqm > 0)) return;
+          r.landAreaSqm = areaSqm;
+          r.pyeong = +(areaSqm / 3.305785).toFixed(1);
+          if (!(r.pyeong > 0)) return;
+          r.perPyeong = Math.round(r.priceManwon / r.pyeong);
+          r.type1Kind = type1KindOfRow(r);
+          if (!type1PreFilterPass(r)) return;
+          auto25Map.set(r.articleNo, r);
+        } else {
+          if (!auto25PreFilterPass(r)) return;
+          auto25Map.set(r.articleNo, r);
+          if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) auto25Hidden.add(r.articleNo);
+        }
+      });
+      rerenderAuto25();
+      updateAuto25UI();
+
+      if (!isType1) {
+        // 이 구의 새 매물 공시가 순차조회 (건당 0.4~0.8초)
+        const targets = [];
+        auto25Map.forEach(r => { if (r.guName === gu.name && r.articleNo && !gongsiSettled(r.articleNo) && auto25PreFilterPass(r)) targets.push(r); });
+        let lookedInGu = 0;
+        for (const t of targets) {
+          if (auto25Stop || mySession !== auto25Session) break;
+          await lookupGongsiForArticle(t.articleNo, t);
+          if (mySession !== auto25Session) return;
+          applyAuto25Filter(t);
+          lookedInGu++;
+          if (targets.length) auto25CurRatio = lookedInGu / targets.length;
+          updateAuto25UI();
+        }
+        if (auto25Stop || mySession !== auto25Session) break;
+      }
+      auto25CurRatio = 1;
+
+      // 구 이동 간 2~3초
+      await sleep(2000 + Math.random() * 1000);
+    }
+    if (mySession !== auto25Session) return;
+
+    const stoppedEarly = auto25Stop && auto25Progress.idx < units.length;
     auto25Running = false;
     auto25Stop = false;
     auto25Progress.done = true;
@@ -1501,6 +1904,7 @@
 #custom-villa-panel .vg-dong { color:#222222; font-weight:800; font-size:12.5px; }
 #custom-villa-panel .vg-dong::before { content:''; display:inline-block; width:3px; height:11px; margin-right:6px; border-radius:2px; background:#03c75a; vertical-align:-1px; }
 #custom-villa-panel .vg-avg { color:#666d75; font-weight:500; margin-left:6px; font-size:12px; }
+#custom-villa-panel .core-star { display:inline-block; margin-left:2px; font-size:10.5px; line-height:1; vertical-align:1px; }
 #custom-villa-panel tr.villa-row { background:#ffffff; cursor:pointer; }
 #custom-villa-panel tr.villa-row.alt { background:#fafbfc; }
 #custom-villa-panel tr.villa-row.v1f { background:#fffdf5; }
@@ -1586,6 +1990,41 @@
   }
 
   function groupAndSortByDong(rows) {
+    if (auto25Mode && (auto25Program === 'type3' || auto25Program === 'type1')) {
+      const byDongT = new Map();
+      rows.forEach(r => {
+        const key = r.dong || '-';
+        if (!byDongT.has(key)) byDongT.set(key, []);
+        byDongT.get(key).push(r);
+      });
+      const groupsT = Array.from(byDongT.entries()).map(([dong, items]) => {
+        const avgPerPyeong = items.length
+          ? items.reduce((sum, item) => sum + item.perPyeong, 0) / items.length
+          : 0;
+        const core = isCoreDong((items[0] && (items[0].dongShort || items[0].dong)) || dong) ? 1 : 0;
+        const sortedItems = [...items].sort((a, b) => {
+          const da = rowDiscountPct(a), db = rowDiscountPct(b);
+          if (da !== db) return ascSort ? da - db : db - da;
+          return ascSort ? a.perPyeong - b.perPyeong : b.perPyeong - a.perPyeong;
+        });
+        const bestDiff = items.length ? Math.min.apply(null, items.map(rowDiscountPct)) : 0;
+        return { dong, core, bestDiff, avgPerPyeong, items: sortedItems };
+      });
+      groupsT.sort((a, b) => {
+        if (a.dong === '-' && b.dong !== '-') return 1;
+        if (b.dong === '-' && a.dong !== '-') return -1;
+        if (a.core !== b.core) return b.core - a.core;                  // ⭐ 핵심입지 최상단
+        if (a.bestDiff !== b.bestDiff) return a.bestDiff - b.bestDiff;  // 할인율 높은(더 싼) 순
+        if (b.avgPerPyeong !== a.avgPerPyeong) return b.avgPerPyeong - a.avgPerPyeong;
+        return a.dong.localeCompare(b.dong, 'ko');
+      });
+      return groupsT.flatMap(g =>
+        g.items.map(item => ({
+          ...item,
+          groupAvgPerPyeong: Math.round(g.avgPerPyeong)
+        }))
+      );
+    }
     const byDong = new Map();
     rows.forEach(r => {
       const key = r.dong || '-';
@@ -1635,7 +2074,7 @@
       reopenBtn.id = 'custom-villa-reopen-btn';
       reopenBtn.title = '수집된 매물 창 다시 열기';
       reopenBtn.style.cssText = `
-        position: fixed; bottom: 136px; right: 60px; z-index: 999999;
+        position: fixed; bottom: 186px; right: 60px; z-index: 999999;
         background: #03c75a; color: #ffffff; border: none;
         border-radius: 10px; padding: 9px 14px; font-weight: 700; font-size: 12px;
         cursor: pointer; box-shadow: 0 6px 18px rgba(3, 199, 90, 0.35);
@@ -1742,6 +2181,9 @@
     const minP = minRow ? minRow.perPyeong : 0;
     const maxP = maxRow ? maxRow.perPyeong : 0;
     const avgP = displayRows.length ? Math.round(sumP / displayRows.length) : 0;
+    const isTypeMode = auto25Mode && (auto25Program === 'type3' || auto25Program === 'type1');
+    const isType1Mode = auto25Mode && auto25Program === 'type1';
+    const panelTitle = isType1Mode ? TYPE1_NAME : (auto25Mode && auto25Program === 'type3' ? TYPE3_NAME : '매물 수집');
 
     ensurePanelStyle();
 
@@ -1750,7 +2192,7 @@
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 620px; max-width: 96vw; height: 72vh;
+        position: fixed; top: 56px; right: 48px; width: 660px; max-width: 96vw; height: 72vh;
         min-width: 520px; min-height: 260px;
         background: #ffffff; color: #222222; border: 1px solid #e5e8eb;
         border-radius: 12px; z-index: 999999;
@@ -1767,10 +2209,12 @@
     const tbodyHtml = displayRows.map((r, i) => {
       const isNewGroup = r.dong !== prevDong;
       prevDong = r.dong;
+      const groupCore = isTypeMode && isCoreDong((r && (r.dongShort || r.dong)) || r.dong);
+      const groupStar = groupCore ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : '';
       const groupHeaderHtml = isNewGroup ? `
         <tr class="villa-group">
           <td colspan="9">
-            <span class="vg-dong">${escHtml(r.dong)}</span><span class="vg-avg">평균 ${r.groupAvgPerPyeong.toLocaleString()}</span>
+            <span class="vg-dong">${escHtml(r.dong)}${groupStar}</span><span class="vg-avg">평균 ${r.groupAvgPerPyeong.toLocaleString()}</span>
           </td>
         </tr>
       ` : '';
@@ -1787,7 +2231,7 @@
       return `
         ${groupHeaderHtml}
         <tr class="${rowCls}" data-idx="${i}"${titleAttr}>
-          <td class="c-dong">${escHtml(r.dongShort || r.dong)}</td>
+          <td class="c-dong">${escHtml(r.dongShort || r.dong)}${isTypeMode && isCoreDong(r.dongShort || r.dong) ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : ''}</td>
           <td class="c-num">${r.pyeong.toFixed(1)}평</td>
           <td class="c-num c-pp">${r.perPyeong.toLocaleString()}</td>
           <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
@@ -1804,7 +2248,7 @@
       <div id="villa-panel-drag-handle" class="vp-handle">
         <div class="vp-title">
           <span class="vp-dots">⋮⋮</span>
-          <strong>매물 수집</strong>
+          <strong>${escHtml(panelTitle)}</strong>
           <span class="vp-count">${displayRows.length}건</span>
           <span id="villa-auto25-pct" class="vp-pct"></span>
         </div>
@@ -1852,9 +2296,9 @@
               <tr>
                 <th class="c-dong">동</th>
                 <th class="c-num">평수</th>
-                <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">평당가 ${ascSort ? '▲' : '▼'}</th>
+                <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">${isTypeMode ? '할인율' : '평당가'} ${ascSort ? '▲' : '▼'}</th>
                 <th class="c-num">가격</th>
-                <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가">공시가 · 비율</th>
+                <th class="c-gongsi-h" title="${isType1Mode ? '동네 토지 평당가 중간값 대비 매물 토지 평당가 (음수 = 싼 편)' : '네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가'}">${isType1Mode ? '토지 평당가' : '공시가 · 비율'}</th>
                 <th class="c-rh-h" title="${escHtml(rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
                 <th class="c-num">연식</th>
@@ -1914,15 +2358,48 @@
     syncReopenButton(displayRows.length);
   }
 
-  // 우하단 플로팅 버튼 영역 (지역 자동 3종 + 매물 수집)
+  // 우하단 플로팅 버튼 영역 (신규 유형 1줄 + 기존 지역 자동·매물 수집 1줄)
   const btnBar = document.createElement('div');
   btnBar.id = 'custom-villa-buttons';
   btnBar.style.cssText = `
     position: fixed; bottom: 90px; right: 60px; z-index: 999999;
-    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-    flex-wrap: wrap; max-width: calc(100vw - 24px);
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    max-width: calc(100vw - 24px);
   `;
   document.body.appendChild(btnBar);
+
+  const typeBtnRow = document.createElement('div');
+  typeBtnRow.style.cssText = 'display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 24px);';
+  btnBar.appendChild(typeBtnRow);
+
+  const regionBtnRow = document.createElement('div');
+  regionBtnRow.style.cssText = 'display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 24px);';
+  btnBar.appendChild(regionBtnRow);
+
+  // 유형1·유형3 전국 핵심지 버튼 2종 (네이버 그린 라이트 아웃라인)
+  const TYPE_BTN_DEFS = [
+    {
+      key: 'type3', id: 'custom-villa-type3', text: TYPE3_NAME,
+      title: '유형3 전국 핵심지 — 서울 25개구 + 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 구를 순서대로 돌며 다세대·연립·도시형생활주택 매물을 모읍니다 (수도권 1억 1,000만 이하 · 비수도권 2억 2,000만 이하 · 전용 10평 이상 · 공시가 비율 130% 이하 · 실거래추정가 대비 -30% 이하 · ⭐ 선호 핵심지 44곳 최상단 정렬 · 다시 누르면 중지)'
+    },
+    {
+      key: 'type1', id: 'custom-villa-type1', text: TYPE1_NAME,
+      title: '유형1 단독·다가구 — 서울 25개구 + 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 구를 순서대로 돌며 단독·다가구·상가주택 매물을 모읍니다 (수도권 1억 1,000만 이하 · 비수도권 2억 2,000만 이하 · 대지 10평 이상 · 동네 토지 평당가 700만 초과 지역 · 동네 토지 평당가 중간값 대비 -30% 이하 · ⭐ 선호 핵심지 44곳 최상단 정렬 · 다시 누르면 중지)'
+    }
+  ];
+  TYPE_BTN_DEFS.forEach((def) => {
+    const b = document.createElement('button');
+    b.id = def.id;
+    b.textContent = def.text;
+    b.title = def.title;
+    b.style.cssText = `
+      background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
+      padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
+    `;
+    b.onclick = () => runTypeAuto(def.key);
+    typeBtnRow.appendChild(b);
+  });
 
   // 지역 자동 순회 버튼 3종 (네이버 그린 아웃라인 · 실행 중인 버튼만 빨간 ■ 중지)
   const AUTO25_BTN_TITLES = {
@@ -1943,7 +2420,7 @@
       box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
     `;
     b.onclick = () => runAuto25(key);
-    btnBar.appendChild(b);
+    regionBtnRow.appendChild(b);
   });
 
   const btn = document.createElement('button');
@@ -1955,5 +2432,5 @@
     box-shadow: 0 6px 18px rgba(3, 199, 90, 0.35);
   `;
   btn.onclick = () => autoScrollAndCollect(250);
-  btnBar.appendChild(btn);
+  regionBtnRow.appendChild(btn);
 })();
