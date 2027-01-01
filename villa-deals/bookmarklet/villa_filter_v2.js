@@ -487,28 +487,141 @@
     }
   }
 
+  // 층 표기 해석 → 지하(B1·지하1·반지하·-1 등) / 지상 숫자 / 저·중·고 층대 / 미상
+  function parseFloorSpec(floorText) {
+    const raw = String(floorText == null ? '' : floorText).replace(/\s+/g, '');
+    if (!raw || raw === '-' || raw === '층') return { kind: 'unknown', num: null, band: '', total: 0 };
+    const parts = raw.split('/');
+    const head = parts[0] || '';
+    let total = 0;
+    if (parts.length > 1) {
+      const tm = (parts[1] || '').match(/^(\d+)/);
+      if (tm) total = parseInt(tm[1], 10) || 0;
+    }
+    const h = head.replace(/층$/, '');
+    if (/^(?:B|b|지하|지층|지|반지하|비|－|-|−)/.test(h)) {
+      const nm = h.match(/(\d+)/);
+      return { kind: 'under', num: nm ? parseInt(nm[1], 10) : null, band: '', total };
+    }
+    if (/^\d+$/.test(h)) return { kind: 'ground', num: parseInt(h, 10), band: '', total };
+    if (/^(?:저|저층|하층|아래층)$/.test(h)) return { kind: 'band', num: null, band: 'low', total };
+    if (/^(?:중|중층|중간층)$/.test(h)) return { kind: 'band', num: null, band: 'mid', total };
+    if (/^(?:고|고층|상층|위층)$/.test(h)) return { kind: 'band', num: null, band: 'high', total };
+    return { kind: 'unknown', num: null, band: '', total };
+  }
+
+  // 호명(hoName) 해석 → 지하 여부·지하 호 번호·지상 층 번호
+  // 예: 지하3, 지하03, 지하101, 지01, 지101, B01, B101, 비01, 지층1, 지층B01, 1층101, 101호, 101, 1001, A201, 가동101
+  function parseHoName(rawName) {
+    const name = String(rawName == null ? '' : rawName).replace(/\s+/g, '');
+    const out = { under: false, underNum: null, underPref: null, floor: null };
+    if (!name) return out;
+    const um = name.match(/^(?:지하|지층|지|비|B)(.*)$/i);
+    if (um) {
+      const rest = String(um[1] || '').replace(/^B(?=\d)/i, '');
+      out.under = true;
+      const fm = rest.match(/^0*(\d+)\s*층/);
+      if (fm) {
+        out.underPref = parseInt(fm[1], 10);
+        out.underNum = out.underPref;
+      } else {
+        const dm = rest.match(/^0*(\d+)$/);
+        if (dm) { out.underNum = parseInt(dm[1], 10); out.underPref = out.underNum; }
+      }
+      return out;
+    }
+    const fm = name.match(/^0*(\d+)\s*층/);
+    if (fm) { out.floor = parseInt(fm[1], 10); return out; }
+    const core = name.replace(/^[가-힣A-Za-z]+/, '').replace(/호$/, '');
+    if (/^\d+$/.test(core)) {
+      const digits = core.replace(/^0+(?=\d)/, '');
+      const n = parseInt(digits, 10);
+      out.floor = digits.length >= 3 ? Math.floor(n / 100) : n;
+    }
+    return out;
+  }
+
   // 건물의 호별 공시가 목록에서 이 매물의 호(또는 후보 범위)를 찾는다
   function matchGongsiFromHo(hos, row) {
     if (!hos || !hos.length) return null;
-    let cands = hos.slice();
-    let areaMatched = false;
     const sqm = Number(row.sqm) || 0;
-    if (sqm > 0) {
-      const diffs = hos.map(h => Math.abs((Number(h.exclusiveSpace) || 0) - sqm));
+    const spec = parseFloorSpec(row.floor);
+    const parsed = hos.map(h => ({ h, p: parseHoName(h.hoName) }));
+
+    // 전용면적 일치 후보: 소수 둘째자리까지 같은 호 우선, 없으면 ±1.2㎡ 안에서 최근접
+    function areaMatch(list) {
+      if (!(sqm > 0) || !list.length) return [];
+      const exact = list.filter(h => Math.abs((Number(h.exclusiveSpace) || 0) - sqm) <= 0.005);
+      if (exact.length) return exact;
+      const diffs = list.map(h => Math.abs((Number(h.exclusiveSpace) || 0) - sqm));
       const minDiff = Math.min.apply(null, diffs);
-      if (minDiff <= 1.2) {
-        cands = hos.filter((h, i) => diffs[i] <= minDiff + 0.25 && diffs[i] <= 1.2);
-        areaMatched = true;
-      }
+      if (!(minDiff <= 1.2)) return [];
+      return list.filter((h, i) => diffs[i] <= minDiff + 0.25 && diffs[i] <= 1.2);
     }
+
+    // 명확한 층(지하·지상 숫자)에 해당하는 호실 후보 목록(우선순위 순).
+    // 지하 2층 이하는 호명에 층 숫자가 있는 후보(예: 지하2·B2·지2)를 먼저 보고, 없으면 지하 호 전체를 본다.
+    function floorCandidateLists() {
+      const lists = [];
+      if (spec.kind === 'under') {
+        const all = parsed.filter(x => x.p.under).map(x => x.h);
+        if (spec.num != null && spec.num >= 2) {
+          const pref = parsed.filter(x => x.p.under && x.p.underPref === spec.num).map(x => x.h);
+          if (pref.length) lists.push(pref);
+        }
+        if (all.length) lists.push(all);
+        return lists;
+      }
+      if (spec.kind === 'ground') {
+        const g = parsed.filter(x => !x.p.under && x.p.floor === spec.num).map(x => x.h);
+        if (g.length) lists.push(g);
+      }
+      return lists;
+    }
+
+    let cands = [];
+    let areaMatched = false;
     let floorMatched = false;
-    const fm = String(row.floor || '').match(/^(\d+)\s*\//);
-    if (areaMatched && fm && cands.length > 1) {
-      const byFloor = cands.filter(h => {
-        const name = String(h.hoName || '');
-        return name.indexOf(fm[1]) === 0 && name.length > fm[1].length;
-      });
-      if (byFloor.length) { cands = byFloor; floorMatched = true; }
+    let floorLabel = '';
+
+    if (spec.kind === 'under' || spec.kind === 'ground') {
+      floorLabel = spec.kind === 'under'
+        ? (spec.num != null ? `지하${spec.num}층` : '지하')
+        : `${spec.num}층`;
+      const floorLists = floorCandidateLists();
+      let inFloor = [];
+      for (let i = 0; i < floorLists.length && !inFloor.length; i++) inFloor = areaMatch(floorLists[i]);
+      if (inFloor.length) {
+        cands = inFloor; areaMatched = true; floorMatched = true;
+      } else {
+        // 해당 층 후보 0건이거나 층 안에 같은 면적 호가 없으면 전체 호실 면적 매칭으로 폴백
+        cands = areaMatch(hos);
+        areaMatched = cands.length > 0;
+        floorLabel = '';
+      }
+    } else {
+      cands = areaMatch(hos);
+      areaMatched = cands.length > 0;
+      // 저/중/고 + 총층수: 같은 면적 후보가 2개 이상일 때만 층대로 추가 좁히기(좁힌 후보가 없으면 원래 후보 유지)
+      if (spec.kind === 'band' && areaMatched && cands.length > 1 && spec.total > 0) {
+        const third = Math.max(1, Math.ceil(spec.total / 3));
+        let from = 1;
+        let to = 0;
+        if (spec.band === 'low') { from = 1; to = Math.min(spec.total, third); }
+        else if (spec.band === 'high') { from = Math.max(1, spec.total - third + 1); to = spec.total; }
+        else { from = Math.max(2, third); to = Math.min(spec.total - 1, spec.total - third + 1); }
+        if (from <= to) {
+          const narrowed = cands.filter(h => {
+            const p = parseHoName(h.hoName);
+            return !p.under && p.floor != null && p.floor >= from && p.floor <= to;
+          });
+          if (narrowed.length) {
+            cands = narrowed;
+            floorMatched = true;
+            floorLabel = (spec.band === 'low' ? '저층대' : (spec.band === 'high' ? '고층대' : '중층대')) + ` ${from}~${to}층`;
+          }
+        }
+      }
     }
     if (!cands.length) cands = hos.slice();
 
@@ -522,8 +635,8 @@
     const baseTxt = rawDate ? rawDate.replace(/-/g, '.') : '2026.1.1';
 
     if (prices.length === 1) {
-      const how = floorMatched
-        ? `층(${fm[1]}층)·전용면적 일치`
+      const how = (floorMatched && floorLabel)
+        ? `층(${floorLabel})·전용면적 일치`
         : (cands.length === 1 ? '전용면적 일치' : '동일 면적 호 공시가 동일');
       return {
         price: prices[0], min: prices[0], max: prices[0], exact: true, prefix: '',
@@ -533,7 +646,7 @@
     }
     const min = prices[0];
     const max = prices[prices.length - 1];
-    const why = areaMatched ? '층 미표기 등' : '전용면적 일치하는 호 없음';
+    const why = floorMatched ? '같은 층·면적 후보 여럿' : (areaMatched ? '층 미표기 등' : '전용면적 일치하는 호 없음');
     return {
       price: max, min, max, exact: false, prefix: '~',
       hoNames: names,
