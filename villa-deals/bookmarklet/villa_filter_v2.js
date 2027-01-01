@@ -858,7 +858,9 @@
     const total = Number(r && r.totalFloor) || 0;
     const desc = String((r && r.text) || '');
     const partCue = /(호실|층\s*만|부분\s*매매|세대\s*만|지분\s*매매)/.test(desc);
-    const partFloor = !!tgt && tgt !== '-' && tgt !== '전체';
+    // 층 표기(floorInfo: 'B1/8층'·'3/4층'·'저/4층')의 앞부분이 특정 층이면 부분 매매 — targetFloor가 '-'로 와도 floorInfo가 지하·특정 층이면 부분 매매다
+    const flHead = String((r && r.floor) || '').split('/')[0].replace(/층$/, '').trim();
+    const partFloor = (!!flHead && flHead !== '-' && flHead !== '전체') || (!!tgt && tgt !== '-' && tgt !== '전체');
     if (ex > 0 && ex < land) {
       const share = fs > 0 ? land * ex / fs : ex;
       if (!(share > 0)) return { ok: false, reason: '전유부 대지지분 계산 불가' };
