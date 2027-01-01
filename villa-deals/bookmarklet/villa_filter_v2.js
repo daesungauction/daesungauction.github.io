@@ -35,6 +35,7 @@
   let auto25Running = false;               // 순회 진행 중
   let auto25Stop = false;                  // ■ 중지 요청
   let auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+  let auto25CurRatio = 0;                  // 현재 구 내 진행 비율(0~1) — 공시가 순차조회 진행에 따라 상승
   let auto25Session = 0;                   // 순회 세션(일반 매물 수집을 시작하면 진행 중 순회를 무효화)
 
   // 공시가 조회 상태
@@ -282,6 +283,7 @@
     auto25Map.clear();
     auto25Hidden.clear();
     auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+    auto25CurRatio = 0;
     updateAuto25UI();
 
     const btn = document.getElementById('custom-villa-collector');
@@ -812,7 +814,27 @@
     return '';
   }
 
+  function auto25PctValue() {
+    const p = auto25Progress;
+    if (auto25Running) {
+      const raw = Math.floor((p.idx - 1 + auto25CurRatio) / p.total * 100);
+      return Math.max(0, Math.min(99, raw));
+    }
+    if (auto25Mode && p.stopped) {
+      const raw = Math.floor((p.idx - 1 + auto25CurRatio) / p.total * 100);
+      return Math.max(0, Math.min(100, raw));
+    }
+    if (auto25Mode && p.done && !p.stopped) return 100;
+    return null;
+  }
+
   function updateAuto25UI() {
+    const pctEl = document.getElementById('villa-auto25-pct');
+    if (pctEl) {
+      const pct = auto25PctValue();
+      if (pct == null) { pctEl.style.display = 'none'; pctEl.textContent = ''; }
+      else { pctEl.style.display = ''; pctEl.textContent = `${pct}%`; }
+    }
     const stopBtn = document.getElementById('btn-stop-auto25');
     if (stopBtn) stopBtn.style.display = auto25Running ? '' : 'none';
     const gongsiBtn = document.getElementById('btn-gongsi-all');
@@ -901,6 +923,7 @@
     auto25Map.clear();
     auto25Hidden.clear();
     auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+    auto25CurRatio = 0;
 
     if (gongsiRunning) {
       gongsiStop = true;
@@ -920,6 +943,7 @@
       const gu = SEOUL_GU[i];
       auto25Progress.idx = i + 1;
       auto25Progress.name = gu.name;
+      auto25CurRatio = 0;
       updateAuto25UI();
 
       let items = [];
@@ -944,14 +968,18 @@
       // 이 구의 새 매물 공시가 순차조회 (건당 0.4~0.8초)
       const targets = [];
       auto25Map.forEach(r => { if (r.guName === gu.name && r.articleNo && !gongsiSettled(r.articleNo)) targets.push(r); });
+      let lookedInGu = 0;
       for (const t of targets) {
         if (auto25Stop || mySession !== auto25Session) break;
         await lookupGongsiForArticle(t.articleNo, t);
         if (mySession !== auto25Session) return;
         applyAuto25Filter(t);
+        lookedInGu++;
+        if (targets.length) auto25CurRatio = lookedInGu / targets.length;
         updateAuto25UI();
       }
       if (auto25Stop || mySession !== auto25Session) break;
+      auto25CurRatio = 1;
 
       // 구 이동 간 2~3초
       await sleep(2000 + Math.random() * 1000);
@@ -979,6 +1007,7 @@
 #custom-villa-panel .vp-dots { color:#03c75a; font-size:13px; }
 #custom-villa-panel .vp-title strong { font-size:14px; color:#222222; font-weight:800; white-space:nowrap; letter-spacing:-0.2px; }
 #custom-villa-panel .vp-count { background:#e8f9ef; color:#02a84c; border:1px solid #c5ecd6; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:700; white-space:nowrap; }
+#custom-villa-panel .vp-pct { font-size:11px; font-weight:600; color:#6b7684; font-variant-numeric:tabular-nums; white-space:nowrap; }
 #custom-villa-panel .vp-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
 #custom-villa-panel .vp-btn { background:#ffffff; color:#4e5968; border:1px solid #e5e8eb; border-radius:8px; padding:6px 11px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; transition:background-color 0.12s ease, border-color 0.12s ease; }
 #custom-villa-panel .vp-btn:hover { background:#f2f4f6; }
@@ -1308,6 +1337,7 @@
           <span class="vp-dots">⋮⋮</span>
           <strong>매물 수집</strong>
           <span class="vp-count">${displayRows.length}건</span>
+          <span id="villa-auto25-pct" class="vp-pct"></span>
         </div>
         <div class="vp-actions">
           <button id="btn-stop-auto25" type="button" class="vp-btn vp-btn-stop" style="display:none" title="서울 25개구 자동 순회를 여기서 멈춥니다">■ 중지</button>
