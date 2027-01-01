@@ -787,7 +787,7 @@
     };
   }
 
-  function auto25DoneRatio(r) {
+  function auto25RowRatioDone(r) {
     const g = r && r.articleNo ? gongsiCache.get(r.articleNo) : null;
     if (!g || g.status !== 'done' || !(g.price > 0)) return 0;
     return r.priceManwon / g.price * 100;
