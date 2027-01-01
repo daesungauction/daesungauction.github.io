@@ -67,6 +67,8 @@
     { name: '화성시 효행구', code: '4159300000' }
   ];
   const AUTO25_MAX_RATIO = 130;            // 자동 순회 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
+  const AUTO25_MIN_RH_DISCOUNT = -30;      // 자동 순회 모드: 실거래추정가 대비 이 값(%) 이하로 싼 매물만 표시 (매매가 ≤ 추정가 × 0.70)
+  const AUTO25_MIN_PYEONG = 10;            // 자동 순회 모드: 전용면적이 이 평수 이상인 매물만 표시 (약 33.06㎡)
   const REGION_SETS = {
     seoul:    { key: 'seoul',    label: '서울', btnId: 'custom-villa-collector-25',       btnText: '서울 25개구 자동', progressLabel: '서울 25개구', units: SEOUL_GU },
     incheon:  { key: 'incheon',  label: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 11개 자동',   progressLabel: '인천 11개',   units: INCHEON_GU },
@@ -559,6 +561,29 @@
     return { diff: rounded, text, cls };
   }
 
+  // 행의 실거래추정가(만원) — 표본 부족이거나 동네가 안 맞으면 0 (rhCellHtml 과 같은 계산)
+  function rhEstimateManwonFor(r) {
+    const e = rhEstimateFor(r);
+    if (!e || e.insufficient || !e.bucket) return 0;
+    const pyeong = (Number(r.sqm) > 0) ? (Number(r.sqm) / 3.305785) : (Number(r.pyeong) || 0);
+    const est = Math.round(e.bucket.med * pyeong);
+    return est > 0 ? est : 0;
+  }
+
+  // 자동 순회 3개 모드(서울·경기·인천) 전용 사전 필터 — 표에 넣고 공시가를 조회하기 전에 여기서 먼저 거른다.
+  //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
+  //  · 실거래추정가 대비 AUTO25_MIN_RH_DISCOUNT(-30%) 보다 덜 싼 매물(표시 비율 > -30.0%) 또는 실거래추정가 없음(표본 부족 '-')
+  // rh_estimate.json 이 아직/실패로 없으면 실거래 조건은 건너뛰고 평수 조건만 본다.
+  function auto25PreFilterPass(r) {
+    if (!r) return false;
+    if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;
+    if (!rhData || !rhData.data) return true;
+    const est = rhEstimateManwonFor(r);
+    if (!(est > 0)) return false;
+    const d = rhDiffInfo(r.priceManwon, est);
+    return !!d && d.diff <= AUTO25_MIN_RH_DISCOUNT;
+  }
+
   function rhHeaderTitle() {
     const monthsTxt = rhData ? rhMonthsText(rhData.months) : '';
     return '국토부 연립·다세대 매매 실거래가(중개거래만 · 해제 뺌) 최근 12개월 중간값 기준 추정가 · 호가 ÷ 추정가'
@@ -725,6 +750,20 @@
     return false;
   }
 
+  // 매물 설명에 '이 집은 지하·반지하가 아니다'라는 명시적 부정 표현이 있는지
+  // 예: '반지하 아님', '반지하X', '지하 아님', '지하 없음', '1층', '지상 1층' → 저층 표기를 지상 저층대로 해석해야 한다
+  function hasExplicitNotUnder(text) {
+    const t = String(text == null ? '' : text);
+    if (!t) return false;
+    const NEG = '\\s*(?:은|는|이|가|도)?\\s*(?:아님|아닙니다|아니|아니라|아니다|아닌|없음|없다|제외|빼고|[xX×])';
+    if (new RegExp('(?:반\\s*지\\s*하|공부\\s*반\\s*지|지\\s*하\\s*층|지\\s*층|지\\s*하)' + NEG).test(t)) return true;
+    // '1층'·'일층'처럼 지상 1층이라고 밝힌 설명 (지하1층·B1층 같은 지하 표기는 지운 뒤에 본다)
+    const grounded = t.replace(/(?:지\s*하|지\s*층|반\s*지\s*하|[Bb])\s*\d+\s*층/g, ' ');
+    if (/(?:^|[^0-9가-힣A-Za-z])1\s*층/.test(grounded)) return true;
+    if (/(?:^|[^0-9가-힣A-Za-z])일\s*층/.test(grounded)) return true;
+    return false;
+  }
+
   // 건물의 호별 공시가 목록에서 이 매물의 호(또는 후보 범위)를 찾는다
   function matchGongsiFromHo(hos, row) {
     if (!hos || !hos.length) return null;
@@ -734,8 +773,16 @@
     // 매물 설명(row.text + 이미 받아 둔 상세 중개사 설명)에 반지하·지층 단서가 있고 층 표기가 모호하거나 지상 1층이면
     // 지하 호실을 먼저 후보로 본다 (예: '저/4층' + '환한반지하' → 지층1·지층2)
     const cachedDesc = (typeof detailDescCache !== 'undefined' && row.articleNo) ? (detailDescCache.get(row.articleNo) || '') : '';
-    const underCue = hasUndergroundCue(`${row.text || ''} ${cachedDesc}`);
+    const mergedText = `${row.text || ''} ${cachedDesc}`;
+    const underCue = hasUndergroundCue(mergedText);
+    const notUnder = hasExplicitNotUnder(mergedText);
     const cueEligibleFloor = spec.kind === 'unknown' || spec.kind === 'band' || (spec.kind === 'ground' && spec.num === 1);
+    // '저/N층·저층/N층·저' 는 반지하일 수 있다고 보고 본다 — 설명에 '반지하 아님·지하 아님·1층' 같은 명시적 부정 표현이 없으면
+    // 건물의 지하(지층·반지하) 호실을 최우선으로 매칭하고, 지하 호실이 없거나 지하 안에 면적이 맞는 호가 없을 때만
+    // 기존 지상 저층대(1~⌈N/3⌉층)로 폴백한다.
+    const lowBand = spec.kind === 'band' && spec.band === 'low';
+    const lowBandUnderFirst = lowBand && !notUnder;
+    const cueAllowed = underCue && cueEligibleFloor && !(lowBand && notUnder);
 
     // 전용면적 일치 후보: 소수 둘째자리까지 같은 호 우선, 없으면 ±1.2㎡ 안에서 최근접
     function areaMatch(list) {
@@ -773,15 +820,17 @@
     let floorMatched = false;
     let floorLabel = '';
     let cueMatched = false;
+    let lowUnderMatched = false;
 
-    if (underCue && cueEligibleFloor) {
+    if (cueAllowed || lowBandUnderFirst) {
       const underHos = parsed.filter(x => x.p.under).map(x => x.h);
       const underArea = areaMatch(underHos);
       if (underArea.length) {
         cands = underArea;
         areaMatched = true;
         floorMatched = true;
-        cueMatched = true;
+        cueMatched = cueAllowed;
+        lowUnderMatched = !cueAllowed;
         floorLabel = '지하';
       }
     }
@@ -813,18 +862,17 @@
         else if (spec.band === 'high') { from = Math.max(1, spec.total - third + 1); to = spec.total; }
         else { from = Math.max(2, third); to = Math.min(spec.total - 1, spec.total - third + 1); }
         if (from <= to) {
-          // '저/N층' 은 지하(지층·반지하) 호실도 후보에 포함한다 — 네이버에 '저층'으로 올라온 매물은 반지하인 경우가 흔해
-          // 지상층만으로 계산하면 공시가를 과다 산정한다 (지층·1~⌈N/3⌉층 / 중·고층대는 기존처럼 지상층만)
+          // 지하 호실은 위에서 '지하 우선 매칭'으로 먼저 봤다 — 여기까지 왔다면 지하 호실이 없거나 지하 안에 면적이 맞는 호가 없었다는 뜻이라
+          // 지상 1~⌈N/3⌉층만으로 좁힌다 (중·고층대는 기존처럼 지상층만)
           const narrowed = cands.filter(h => {
             const p = parseHoName(h.hoName);
-            if (spec.band === 'low' && p.under) return true;
             return !p.under && p.floor != null && p.floor >= from && p.floor <= to;
           });
           if (narrowed.length) {
             cands = narrowed;
             floorMatched = true;
             floorLabel = spec.band === 'low'
-              ? `저층대 지층·1~${to}층`
+              ? `저층대 1~${to}층`
               : (spec.band === 'high' ? '고층대' : '중층대') + ` ${from}~${to}층`;
           }
         }
@@ -844,9 +892,11 @@
     if (prices.length === 1) {
       const how = cueMatched
         ? '매물설명 반지하 단서 → 지하 호실·전용면적 일치'
-        : ((floorMatched && floorLabel)
-            ? `층(${floorLabel})·전용면적 일치`
-            : (cands.length === 1 ? '전용면적 일치' : '동일 면적 호 공시가 동일'));
+        : (lowUnderMatched
+            ? '저층 → 지하 호실 우선·전용면적 일치'
+            : ((floorMatched && floorLabel)
+                ? `층(${floorLabel})·전용면적 일치`
+                : (cands.length === 1 ? '전용면적 일치' : '동일 면적 호 공시가 동일')));
       return {
         price: prices[0], min: prices[0], max: prices[0], exact: true, prefix: '',
         hoNames: names,
@@ -855,7 +905,11 @@
     }
     const min = prices[0];
     const max = prices[prices.length - 1];
-    const why = cueMatched ? '지하 호실 후보 여럿' : (floorMatched ? '같은 층·면적 후보 여럿' : (areaMatched ? '층 미표기 등' : '전용면적 일치하는 호 없음'));
+    const why = cueMatched
+      ? '지하 호실 후보 여럿'
+      : (lowUnderMatched
+          ? '저층 → 지하 호실 후보 여럿'
+          : (floorMatched ? '같은 층·면적 후보 여럿' : (areaMatched ? '층 미표기 등' : '전용면적 일치하는 호 없음')));
     return {
       price: max, min, max, exact: false, prefix: '~',
       hoNames: names,
@@ -1170,6 +1224,7 @@
     const out = [];
     auto25Map.forEach((r, no) => {
       if (auto25Hidden.has(no)) return;
+      if (!auto25PreFilterPass(r)) return; // 10평 미만 · 실거래추정 -30% 이하 아님 · 표본 부족은 표에 넣지 않음
       if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) return; // 130% 초과는 표에 넣지 않음 (숨김 목록 등록은 applyAuto25Filter가 담당)
       out.push(r);
     });
@@ -1319,6 +1374,10 @@
     rerenderAuto25();
     updateAuto25UI();
 
+    // 사전 필터(10평 이상 · 실거래추정가 대비 -30% 이하)에는 실거래 통계가 필요하다 — 첫 구를 조회하기 전에 한 번 받아 둔다
+    if (!rhData) { try { await ensureRhData(); } catch (e) { /* 통계를 못 받으면 실거래 조건 없이 진행 */ } }
+    if (mySession !== auto25Session) return;
+
     const filterBase = buildAuto25Filter();
 
     for (let i = 0; i < region.units.length; i++) {
@@ -1342,6 +1401,7 @@
         const r = auto25RowFromItem(it, gu.name);
         if (!r) return;
         if (auto25Map.has(r.articleNo)) return; // articleNo 중복 제거
+        if (!auto25PreFilterPass(r)) return;   // 10평 미만 · 실거래추정 -30% 이하 아님 · 표본 부족 → 조용히 건너뜀 (공시가 API 호출도 안 함)
         auto25Map.set(r.articleNo, r);
         if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) auto25Hidden.add(r.articleNo);
       });
@@ -1350,7 +1410,7 @@
 
       // 이 구의 새 매물 공시가 순차조회 (건당 0.4~0.8초)
       const targets = [];
-      auto25Map.forEach(r => { if (r.guName === gu.name && r.articleNo && !gongsiSettled(r.articleNo)) targets.push(r); });
+      auto25Map.forEach(r => { if (r.guName === gu.name && r.articleNo && !gongsiSettled(r.articleNo) && auto25PreFilterPass(r)) targets.push(r); });
       let lookedInGu = 0;
       for (const t of targets) {
         if (auto25Stop || mySession !== auto25Session) break;
@@ -1854,9 +1914,9 @@
 
   // 지역 자동 순회 버튼 3종 (네이버 그린 아웃라인 · 실행 중인 버튼만 빨간 ■ 중지)
   const AUTO25_BTN_TITLES = {
-    seoul: '서울 25개구를 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)',
-    incheon: '인천 11개 구·군을 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)',
-    gyeonggi: '경기 47개 시·군·구를 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)'
+    seoul: '서울 25개구를 순서대로 돌며 매물을 한 표에 모읍니다 (전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 매물만 표에 넣음 · 다시 누르면 중지)',
+    incheon: '인천 11개 구·군을 순서대로 돌며 매물을 한 표에 모읍니다 (전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 매물만 표에 넣음 · 다시 누르면 중지)',
+    gyeonggi: '경기 47개 시·군·구를 순서대로 돌며 매물을 한 표에 모읍니다 (전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 매물만 표에 넣음 · 다시 누르면 중지)'
   };
   // 왼쪽부터 서울 · 경기 · 인천 순으로 배치 (오른쪽 끝은 기존처럼 매물 수집)
   ['seoul', 'gyeonggi', 'incheon'].forEach((key) => {
