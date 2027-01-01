@@ -646,7 +646,7 @@
 #custom-villa-panel .vp-picked { margin-top:8px; min-height:15px; color:#666d75; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel .vp-progress { margin-top:4px; color:#02a84c; font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 0 18px; background:#ffffff; }
-#custom-villa-panel table.vp-table { width:100%; min-width:500px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+#custom-villa-panel table.vp-table { width:100%; min-width:490px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
 #custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#f8f9fa; color:#666d75; font-size:12px; font-weight:700; padding:9px 5px; white-space:nowrap; border-bottom:1px solid #e5e8eb; }
 #custom-villa-panel tbody td { padding:8px 5px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#333d4b; border-bottom:1px solid #f0f2f5; }
 #custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; padding-left:10px; }
@@ -901,7 +901,7 @@
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 556px; max-width: 96vw; height: 72vh;
+        position: fixed; top: 56px; right: 48px; width: 540px; max-width: 96vw; height: 72vh;
         min-width: 440px; min-height: 260px;
         background: #ffffff; color: #222222; border: 1px solid #e5e8eb;
         border-radius: 12px; z-index: 999999;
@@ -983,14 +983,14 @@
         <div id="villa-table-wrap">
           <table class="vp-table">
             <colgroup>
-              <col style="width:15%">
-              <col style="width:11%">
-              <col style="width:13%">
+              <col style="width:14.5%">
+              <col style="width:11.5%">
+              <col style="width:13.5%">
               <col style="width:14%">
-              <col style="width:22%">
-              <col style="width:12%">
-              <col style="width:6%">
+              <col style="width:18%">
+              <col style="width:13%">
               <col style="width:7%">
+              <col style="width:8.5%">
             </colgroup>
             <thead>
               <tr>
