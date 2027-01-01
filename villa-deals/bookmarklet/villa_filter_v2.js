@@ -280,6 +280,11 @@
     const finalRows = collectListings();
     isMinimized = false;
     renderPanel(finalRows);
+
+    // 매물 수집이 끝나면 미조회 매물이 있을 때만 공시가 순차조회를 자동 시작 (실행 중이면 ■ 중지 버튼으로 멈출 수 있음)
+    if (!gongsiRunning && lastRows.some(r => r.articleNo && !gongsiSettled(r.articleNo))) {
+      runAllGongsi();
+    }
   }
 
   function formatManwon(val) {
