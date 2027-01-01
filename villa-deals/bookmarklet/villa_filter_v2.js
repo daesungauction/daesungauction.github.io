@@ -839,7 +839,7 @@
   }
 
   function rerenderAuto25() {
-    renderPanel(auto25VisibleRows());
+    try { renderPanel(auto25VisibleRows()); } catch (e) { window.__villaAuto25Err = (window.__villaAuto25Err ? window.__villaAuto25Err + ' | ' : '') + 'render: ' + String((e && e.stack) || e); throw e; }
     try { window.__villaAuto25Debug = { shown: auto25VisibleRows().length, hidden160: auto25Hidden.size, total: auto25Map.size, running: auto25Running, idx: auto25Progress.idx, name: auto25Progress.name }; } catch (e) { /* 무시 */ }
   }
 
@@ -1435,6 +1435,6 @@
     padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
     box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
   `;
-  btn25.onclick = () => runAuto25();
+  btn25.onclick = () => { runAuto25().catch(e => { window.__villaAuto25Err = String((e && e.stack) || e); }); };
   document.body.appendChild(btn25);
 })();
