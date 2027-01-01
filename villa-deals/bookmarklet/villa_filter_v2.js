@@ -1,5 +1,6 @@
 (() => {
   document.getElementById('custom-villa-collector')?.remove();
+  document.getElementById('custom-villa-collector-25')?.remove();
   document.getElementById('custom-villa-autoscroll')?.remove();
   document.getElementById('custom-villa-panel')?.remove();
   document.getElementById('custom-villa-reopen-btn')?.remove();
@@ -10,6 +11,31 @@
   let isScrolling = false;
   let isMinimized = false;
   let pickedInfo = '';
+
+  // ── 서울 25개구 자동 순회 상태 ─────────────────────────
+  const SEOUL_GU = [
+    { name: '종로구', code: '1111000000' }, { name: '중구', code: '1114000000' },
+    { name: '용산구', code: '1117000000' }, { name: '성동구', code: '1120000000' },
+    { name: '광진구', code: '1121500000' }, { name: '동대문구', code: '1123000000' },
+    { name: '중랑구', code: '1126000000' }, { name: '성북구', code: '1129000000' },
+    { name: '강북구', code: '1130500000' }, { name: '도봉구', code: '1132000000' },
+    { name: '노원구', code: '1135000000' }, { name: '은평구', code: '1138000000' },
+    { name: '서대문구', code: '1141000000' }, { name: '마포구', code: '1144000000' },
+    { name: '양천구', code: '1147000000' }, { name: '강서구', code: '1150000000' },
+    { name: '구로구', code: '1153000000' }, { name: '금천구', code: '1154500000' },
+    { name: '영등포구', code: '1156000000' }, { name: '동작구', code: '1159000000' },
+    { name: '관악구', code: '1162000000' }, { name: '서초구', code: '1165000000' },
+    { name: '강남구', code: '1168000000' }, { name: '송파구', code: '1171000000' },
+    { name: '강동구', code: '1174000000' }
+  ];
+  const AUTO25_MAX_RATIO = 160;            // 25개구 자동 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
+  const auto25Map = new Map();             // articleNo → row (25개구 누적, 중복 제거)
+  const auto25Hidden = new Set();          // 160% 초과로 표에서 빠진 articleNo
+  let auto25Mode = false;                  // 25개구 누적 표를 보고 있는 상태
+  let auto25Running = false;               // 순회 진행 중
+  let auto25Stop = false;                  // ■ 중지 요청
+  let auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+  let auto25Session = 0;                   // 순회 세션(일반 매물 수집을 시작하면 진행 중 순회를 무효화)
 
   // 공시가 조회 상태
   const gongsiCache = new Map();      // articleNo → { status, price, min, max, exact, prefix, hoNames, basis, reason, error }
@@ -247,6 +273,16 @@
   async function autoScrollAndCollect(maxTarget = 250) {
     if (isScrolling) return;
     isScrolling = true;
+
+    // 일반 매물 수집(현재 구)을 시작하면 25개구 자동 누적 상태는 초기화되고, 진행 중이던 순회는 무효화된다
+    auto25Session++;
+    auto25Running = false;
+    auto25Stop = false;
+    auto25Mode = false;
+    auto25Map.clear();
+    auto25Hidden.clear();
+    auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+    updateAuto25UI();
 
     const btn = document.getElementById('custom-villa-collector');
     const origText = btn ? btn.textContent : '매물 수집';
@@ -540,6 +576,9 @@
 
     // 과다 요청 방지: 건당 0.4~0.8초 간격
     await sleep(400 + Math.random() * 400);
+
+    // 25개구 자동 모드: 공시가 비율이 160%를 넘으면 표에서 자동 제외
+    if (auto25Mode) applyAuto25Filter(row);
   }
 
   function gongsiSettled(articleNo) {
@@ -566,7 +605,10 @@
       }
     }
     if (prog) {
-      if (gongsiRunning) {
+      if (auto25Running || (auto25Mode && auto25Progress.done)) {
+        prog.style.display = '';
+        prog.textContent = auto25ProgressLine();
+      } else if (gongsiRunning) {
         const pct = gongsiProgress.total ? Math.round(gongsiProgress.done / gongsiProgress.total * 100) : 0;
         prog.style.display = '';
         prog.textContent = `공시가 조회 중 ${gongsiProgress.done}/${gongsiProgress.total} (${pct}%) · 건당 0.4~0.8초 간격`;
@@ -578,6 +620,7 @@
         prog.textContent = '';
       }
     }
+    updateAuto25UI();
   }
 
   async function runAllGongsi() {
@@ -590,7 +633,12 @@
     const allSettled = withArticle.length > 0 && withArticle.every(r => gongsiSettled(r.articleNo));
     if (allSettled) {
       withArticle.forEach(r => gongsiCache.delete(r.articleNo));
-      renderPanel(cachedRawRows);
+      if (auto25Mode) {
+        auto25Hidden.clear();
+        renderPanel(Array.from(auto25Map.values()));
+      } else {
+        renderPanel(cachedRawRows);
+      }
     }
     const targets = lastRows.filter(r => r.articleNo && !gongsiSettled(r.articleNo));
     if (!targets.length) return;
@@ -604,13 +652,311 @@
     for (const t of targets) {
       if (gongsiStop) break;
       await lookupGongsiForArticle(t.articleNo, t);
+      if (auto25Mode) applyAuto25Filter(t);
       done++;
       gongsiProgress = { done, total: targets.length };
       updateGongsiButtons();
     }
     gongsiRunning = false;
     gongsiStop = false;
+    if (auto25Mode && !auto25Running) rerenderAuto25();
     updateGongsiButtons();
+  }
+
+  // ── 서울 25개구 자동 순회 ─────────────────────────────
+  function auto25RangeParam(v) {
+    if (!v) return undefined;
+    const m = String(v).trim().match(/^(\d+)?\s*-\s*(\d+)?$/);
+    if (!m) return undefined;
+    const min = m[1] ? Number(m[1]) : undefined;
+    const max = m[2] ? Number(m[2]) : undefined;
+    return (min == null && max == null) ? undefined : { min, max };
+  }
+
+  function auto25ListParam(v) {
+    if (!v) return [];
+    return String(v).split(/[-~,]/).map(s => s.trim()).filter(Boolean);
+  }
+
+  // 현재 페이지 주소의 필터(거래유형·매물유형·가격)를 그대로 가져온다. 없으면 기본값(매매·빌라/연립·1.5억 이하)
+  function buildAuto25Filter() {
+    const sp = new URLSearchParams(location.search);
+    const tradeTypes = auto25ListParam(sp.get('tradeTypes'));
+    const realEstateTypes = auto25ListParam(sp.get('realEstateTypes'));
+    const filter = {
+      tradeTypes: tradeTypes.length ? tradeTypes : ['A1'],
+      realEstateTypes: realEstateTypes.length ? realEstateTypes : ['A05', 'A06', 'A07', 'C02'],
+      dealPrice: auto25RangeParam(sp.get('dealPrice')) || { max: 150000000 }
+    };
+    const warrantyPrice = auto25RangeParam(sp.get('warrantyPrice'));
+    const rentPrice = auto25RangeParam(sp.get('rentPrice'));
+    if (warrantyPrice) filter.warrantyPrice = warrantyPrice;
+    if (rentPrice) filter.rentPrice = rentPrice;
+    return filter;
+  }
+
+  function auto25RowFromItem(item, guName) {
+    if (!item) return null;
+    const articleNo = item.articleNumber != null ? String(item.articleNumber) : '';
+    if (!articleNo) return null;
+
+    const pi = item.priceInfo || {};
+    const priceWon = Number(pi.dealPrice != null ? pi.dealPrice : (item.dealPrice != null ? item.dealPrice : 0)) || 0;
+    const priceManwon = Math.round(priceWon / 10000);
+    if (!(priceManwon > 0)) return null;
+
+    const si = item.spaceInfo || {};
+    const sqm = Number(si.exclusiveSpace != null ? si.exclusiveSpace : (si.exclusiveArea != null ? si.exclusiveArea : 0)) || 0;
+    const pyeong = sqm > 0 ? +(sqm / 3.305785).toFixed(1) : 0;
+    if (!(pyeong > 0)) return null;
+    const perPyeong = Math.round(priceManwon / pyeong);
+
+    const detail = item.articleDetail || {};
+    const fd = detail.floorDetailInfo || {};
+
+    // 층 표기: 목록 카드와 같은 형태(예: 2/2층 · 중층 · 저/4층)
+    let floor = '-';
+    const fRaw = detail.floorInfo;
+    if (typeof fRaw === 'string' && fRaw.trim()) {
+      const ft = fRaw.trim();
+      floor = /층$/.test(ft) ? ft : `${ft}층`;
+    } else if (fd && typeof fd === 'object') {
+      const target = (fd.targetFloor != null && fd.targetFloor !== '') ? String(fd.targetFloor) : '';
+      const total = (fd.totalFloor != null && fd.totalFloor !== '') ? String(fd.totalFloor)
+        : ((fd.groundTotalFloor != null && fd.groundTotalFloor !== '') ? String(fd.groundTotalFloor) : '');
+      if (target && total) floor = `${target}/${total}층`;
+      else if (fd.floorHeightType) floor = `${fd.floorHeightType}층`;
+      else if (target) floor = `${target}층`;
+    }
+
+    // 연식(2자리 연도)
+    const bi = item.buildingInfo || {};
+    let yearBuilt = '-';
+    const ymd = bi.useApprovalDate || detail.useApprovalDate || item.useApprovalDate || bi.buildingConjunctionDate || detail.buildingConjunctionDate || '';
+    const ym = String(ymd).match(/(?:19|20)\d{2}/);
+    if (ym) {
+      yearBuilt = ym[0].slice(2);
+    } else {
+      const elapsedRaw = (bi.approvalElapsedYear != null ? bi.approvalElapsedYear : detail.approvalElapsedYear);
+      const elapsed = Number(elapsedRaw);
+      if (elapsedRaw != null && Number.isFinite(elapsed)) yearBuilt = String((new Date().getFullYear() - elapsed) % 100).padStart(2, '0');
+    }
+
+    // 방/욕
+    let roomsBath = '-';
+    const rc = item.roomCount != null ? item.roomCount : detail.roomCount;
+    const bc = item.bathRoomCount != null ? item.bathRoomCount : detail.bathRoomCount;
+    if (rc != null || bc != null) roomsBath = `${rc != null ? rc : '-'}/${bc != null ? bc : '-'}`;
+
+    const text = [item.articleName, item.complexName, item.nonComplexBuildingName, detail.articleFeatureDescription, detail.floorInfo]
+      .filter(Boolean).map(String).join(' ').replace(/\s+/g, ' ').trim();
+    const v1 = detectVirtualFirstFloor(text);
+
+    const dongRaw = String(item.dongName || (item.address && item.address.sector) || '').trim();
+    const dong = dongRaw || '-';
+
+    return {
+      id: articleNo,
+      guName,
+      dong: `${guName} ${dong}`,
+      dongShort: dong,
+      rankDong: dong,
+      pyeong,
+      perPyeong,
+      priceManwon,
+      floor,
+      yearBuilt,
+      roomsBath,
+      isVirtual1F: v1.isVirtual1F,
+      virtual1FTag: v1.tag,
+      virtual1FCues: v1.cues,
+      sqm,
+      articleNo,
+      text,
+      el: null,
+      fromAuto25: true
+    };
+  }
+
+  function auto25DoneRatio(r) {
+    const g = r && r.articleNo ? gongsiCache.get(r.articleNo) : null;
+    if (!g || g.status !== 'done' || !(g.price > 0)) return 0;
+    return r.priceManwon / g.price * 100;
+  }
+
+  function auto25VisibleRows() {
+    const out = [];
+    auto25Map.forEach((r, no) => {
+      if (auto25Hidden.has(no)) return;
+      if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) { auto25Hidden.add(no); return; }
+      out.push(r);
+    });
+    return out;
+  }
+
+  function auto25ProgressLine() {
+    const p = auto25Progress;
+    const count = auto25VisibleRows().length;
+    if (auto25Running) return `${p.idx}/${p.total} ${p.name} · ${count}건`;
+    if (auto25Mode && p.done && !p.stopped) return `서울 25개구 완료 · ${count}건`;
+    if (auto25Mode && p.stopped) return `중지 · ${p.idx}/${p.total} ${p.name} · ${count}건`;
+    return '';
+  }
+
+  function updateAuto25UI() {
+    const stopBtn = document.getElementById('btn-stop-auto25');
+    if (stopBtn) stopBtn.style.display = auto25Running ? '' : 'none';
+    const gongsiBtn = document.getElementById('btn-gongsi-all');
+    if (gongsiBtn) gongsiBtn.style.display = auto25Running ? 'none' : '';
+    const floatBtn = document.getElementById('custom-villa-collector-25');
+    if (floatBtn) {
+      if (auto25Running) {
+        floatBtn.textContent = '■ 중지';
+        floatBtn.style.background = '#dc2626';
+        floatBtn.style.color = '#ffffff';
+        floatBtn.style.border = '1.5px solid #dc2626';
+      } else {
+        floatBtn.textContent = '서울 25개구 자동';
+        floatBtn.style.background = '#ffffff';
+        floatBtn.style.color = '#02a84c';
+        floatBtn.style.border = '1.5px solid #03c75a';
+      }
+    }
+    const prog = document.getElementById('villa-gongsi-progress');
+    if (prog && (auto25Running || auto25Mode)) {
+      const line = auto25ProgressLine();
+      if (line) { prog.style.display = ''; prog.textContent = line; }
+    }
+  }
+
+  function rerenderAuto25() {
+    renderPanel(auto25VisibleRows());
+  }
+
+  function applyAuto25Filter(r) {
+    if (!auto25Mode || !r || !r.articleNo) return;
+    if (auto25Hidden.has(r.articleNo)) return;
+    if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) {
+      auto25Hidden.add(r.articleNo);
+      rerenderAuto25();
+    }
+  }
+
+  async function fetchAuto25District(gu, filterBase) {
+    const out = [];
+    let lastInfo = [];
+    let seed = '';
+    let pageToken = '';
+    for (let page = 0; page < 80; page++) {
+      if (auto25Stop) break;
+      const paging = { size: 30, userChannelType: 'PC', articleSortType: 'DATE_DESC' };
+      if (page === 0) {
+        paging.lastInfo = [];
+      } else {
+        if (seed) paging.seed = seed;
+        if (pageToken) paging.pageToken = pageToken;
+        else paging.lastInfo = lastInfo;
+      }
+      const body = {
+        filter: Object.assign({}, filterBase, { legalDivisionNumbers: [gu.code], legalDivisionType: 'GUN' }),
+        articlePagingRequest: paging
+      };
+      const res = await fetch(apiUrl('/front-api/v1/article/legalDivisionArticleList'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      const result = (j && j.result) || {};
+      const list = Array.isArray(result.list) ? result.list : [];
+      out.push.apply(out, list);
+      if (!window.__villaAuto25Sample && list.length) { try { window.__villaAuto25Sample = JSON.stringify(list[0]).slice(0, 8000); } catch (e) { /* 무시 */ } }
+      if (!seed && result.seed) seed = result.seed;
+      if (!result.hasNextPage) break;
+      pageToken = result.nextPageToken || '';
+      lastInfo = Array.isArray(result.lastInfo) ? result.lastInfo : [];
+      if (!pageToken && !lastInfo.length) break;
+      await sleep(300 + Math.random() * 300);
+    }
+    return out;
+  }
+
+  async function runAuto25() {
+    if (auto25Running) { auto25Stop = true; updateAuto25UI(); return; }
+
+    const mySession = ++auto25Session;
+    auto25Mode = true;
+    auto25Running = true;
+    auto25Stop = false;
+    auto25Map.clear();
+    auto25Hidden.clear();
+    auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+
+    if (gongsiRunning) {
+      gongsiStop = true;
+      for (let i = 0; i < 20 && gongsiRunning; i++) await sleep(100);
+    }
+    if (mySession !== auto25Session) return;
+
+    if (isMinimized) setMinimized(false);
+    pickedInfo = '';
+    rerenderAuto25();
+    updateAuto25UI();
+
+    const filterBase = buildAuto25Filter();
+
+    for (let i = 0; i < SEOUL_GU.length; i++) {
+      if (auto25Stop || mySession !== auto25Session) break;
+      const gu = SEOUL_GU[i];
+      auto25Progress.idx = i + 1;
+      auto25Progress.name = gu.name;
+      updateAuto25UI();
+
+      let items = [];
+      try {
+        items = await fetchAuto25District(gu, filterBase);
+      } catch (e) {
+        items = [];
+      }
+      if (mySession !== auto25Session) return;
+      if (auto25Stop) break;
+
+      items.forEach(it => {
+        const r = auto25RowFromItem(it, gu.name);
+        if (!r) return;
+        if (auto25Map.has(r.articleNo)) return; // articleNo 중복 제거
+        auto25Map.set(r.articleNo, r);
+        if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) auto25Hidden.add(r.articleNo);
+      });
+      rerenderAuto25();
+      updateAuto25UI();
+
+      // 이 구의 새 매물 공시가 순차조회 (건당 0.4~0.8초)
+      const targets = [];
+      auto25Map.forEach(r => { if (r.guName === gu.name && r.articleNo && !gongsiSettled(r.articleNo)) targets.push(r); });
+      for (const t of targets) {
+        if (auto25Stop || mySession !== auto25Session) break;
+        await lookupGongsiForArticle(t.articleNo, t);
+        if (mySession !== auto25Session) return;
+        applyAuto25Filter(t);
+        updateAuto25UI();
+      }
+      if (auto25Stop || mySession !== auto25Session) break;
+
+      // 구 이동 간 2~3초
+      await sleep(2000 + Math.random() * 1000);
+    }
+    if (mySession !== auto25Session) return;
+
+    const stoppedEarly = auto25Stop && auto25Progress.idx < SEOUL_GU.length;
+    auto25Running = false;
+    auto25Stop = false;
+    auto25Progress.done = true;
+    auto25Progress.stopped = stoppedEarly;
+    rerenderAuto25();
+    updateAuto25UI();
   }
 
   function ensurePanelStyle() {
@@ -752,8 +1098,9 @@
       const sortedItems = [...items].sort((a, b) =>
         ascSort ? a.perPyeong - b.perPyeong : b.perPyeong - a.perPyeong
       );
-      const rank = Object.prototype.hasOwnProperty.call(DONG_TIER_RANK, dong)
-        ? DONG_TIER_RANK[dong]
+      const rankKey = (items[0] && items[0].rankDong) || dong;
+      const rank = Object.prototype.hasOwnProperty.call(DONG_TIER_RANK, rankKey)
+        ? DONG_TIER_RANK[rankKey]
         : 9999;
       return { dong, rank, avgPerPyeong, items: sortedItems };
     });
@@ -935,7 +1282,7 @@
       return `
         ${groupHeaderHtml}
         <tr class="${rowCls}" data-idx="${i}"${titleAttr}>
-          <td class="c-dong">${escHtml(r.dong)}</td>
+          <td class="c-dong">${escHtml(r.dongShort || r.dong)}</td>
           <td class="c-num">${r.pyeong.toFixed(1)}평</td>
           <td class="c-num c-pp">${r.perPyeong.toLocaleString()}</td>
           <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
@@ -955,6 +1302,7 @@
           <span class="vp-count">${displayRows.length}건</span>
         </div>
         <div class="vp-actions">
+          <button id="btn-stop-auto25" type="button" class="vp-btn vp-btn-stop" style="display:none" title="서울 25개구 자동 순회를 여기서 멈춥니다">■ 중지</button>
           <button id="btn-gongsi-all" type="button" class="vp-btn vp-btn-primary" title="표의 모든 매물 공시가를 건당 0.4~0.8초 간격으로 차례로 조회합니다 (다시 누르면 중지)">공시가 순차조회</button>
           <button id="btn-minimize-panel" type="button" class="vp-btn vp-btn-secondary" title="창 숨기기">숨김</button>
         </div>
@@ -1040,6 +1388,8 @@
 
     const gongsiAllBtn = document.getElementById('btn-gongsi-all');
     if (gongsiAllBtn) gongsiAllBtn.onclick = () => runAllGongsi();
+    const stop25Btn = document.getElementById('btn-stop-auto25');
+    if (stop25Btn) stop25Btn.onclick = () => { if (auto25Running) { auto25Stop = true; updateAuto25UI(); } };
     document.getElementById('btn-minimize-panel').onclick = () => {
       setMinimized(true);
     };
@@ -1063,4 +1413,18 @@
   `;
   btn.onclick = () => autoScrollAndCollect(250);
   document.body.appendChild(btn);
+
+  // 서울 25개구 자동 순회 버튼 (매물 수집 왼쪽 · 네이버 그린 아웃라인)
+  const btn25 = document.createElement('button');
+  btn25.id = 'custom-villa-collector-25';
+  btn25.textContent = '서울 25개구 자동';
+  btn25.title = '서울 25개구를 순서대로 돌며 매물을 한 표에 모으고 공시가 비율 160% 초과 매물은 표에서 제외합니다 (다시 누르면 중지)';
+  btn25.style.cssText = `
+    position: fixed; bottom: 90px; right: 150px; z-index: 999999;
+    background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
+    padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+    box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
+  `;
+  btn25.onclick = () => runAuto25();
+  document.body.appendChild(btn25);
 })();
