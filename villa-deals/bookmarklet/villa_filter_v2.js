@@ -9,8 +9,18 @@
   let cachedRawRows = [];
   let isScrolling = false;
   let isMinimized = false;
-  let onlyVirtual1F = false;
   let pickedInfo = '';
+
+  // 공시가 조회 상태
+  const gongsiCache = new Map();      // articleNo → { status, price, min, max, exact, prefix, hoNames, basis, reason, error }
+  const buildingHoCache = new Map();  // complexNumber|buildingNumber → [{ hoName, price, baseDate, exclusiveSpace, supplySpace }]
+  const detailDescCache = new Map();  // articleNo → 상세 중개사 설명 텍스트
+  let gongsiRunning = false;
+  let gongsiStop = false;
+  let gongsiProgress = { done: 0, total: 0 };
+  const GONGSI_API = /(^|\.)fin\.land\.naver\.com$/.test(location.hostname) ? '' : 'https://fin.land.naver.com';
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   // 일반적인 매매 시세/땅값 기준 동네 순위 (숫자가 작을수록 먼저 표시)
   const DONG_TIER_RANK = {
@@ -147,6 +157,25 @@
     };
   }
 
+  function findArticleNo(el) {
+    if (!el) return null;
+    const a = (el.matches && el.matches('a[href*="/articles/"]'))
+      ? el
+      : (el.querySelector ? el.querySelector('a[href*="/articles/"]') : null);
+    if (a) {
+      const m = (a.getAttribute('href') || '').match(/\/articles\/(\d+)/);
+      if (m) return m[1];
+    }
+    const nodes = [el].concat(el.querySelectorAll ? Array.from(el.querySelectorAll('[data-nlog-params]')) : []);
+    for (const n of nodes) {
+      try {
+        const j = JSON.parse(n.getAttribute('data-nlog-params') || '{}');
+        if (j && j.content_id_origin === 'article_id' && /^\d+$/.test(String(j.content_id))) return String(j.content_id);
+      } catch (e) { /* 무시 */ }
+    }
+    return null;
+  }
+
   function collectListings() {
     const els = Array.from(document.querySelectorAll('li, a, div, article'));
     const rawCards = els.filter(el => {
@@ -192,6 +221,9 @@
           isVirtual1F: virtual1F.isVirtual1F,
           virtual1FTag: virtual1F.tag,
           virtual1FCues: virtual1F.cues,
+          sqm,
+          articleNo: findArticleNo(card),
+          text,
           el: card
         });
       }
@@ -260,8 +292,380 @@
   }
 
   function formatFloorCell(r) {
-    if (!r.isVirtual1F) return r.floor;
-    return `${r.floor} <span style="display:inline-block; margin-left:3px; padding:1px 4px; border-radius:4px; background:rgba(251, 191, 36, 0.18); border:1px solid rgba(251, 191, 36, 0.55); color:#fbbf24; font-size:10px; font-weight:700; vertical-align:middle;">${r.virtual1FTag}</span>`;
+    const v = getVirtualInfo(r);
+    const fl = escHtml(r.floor || '-');
+    if (!v.isVirtual1F) return fl;
+    return `${fl}<br><span class="v1f-badge">${escHtml(v.tag)}</span>`;
+  }
+
+  // 목록 카드 + 상세 중개사 설명을 합쳐 실1층/공부반지 판정 (상세 설명이 있으면 함께 반영)
+  function getVirtualInfo(r) {
+    const desc = r.articleNo ? detailDescCache.get(r.articleNo) : null;
+    if (desc) {
+      const merged = detectVirtualFirstFloor(`${r.text || ''} ${desc}`);
+      if (merged.isVirtual1F) return merged;
+      if (r.isVirtual1F) return { isVirtual1F: true, tag: r.virtual1FTag, cues: r.virtual1FCues || [] };
+      return merged;
+    }
+    return { isVirtual1F: r.isVirtual1F, tag: r.virtual1FTag || '', cues: r.virtual1FCues || [] };
+  }
+
+  function formatGongsiManwon(val) {
+    if (val >= 10000) {
+      const uk = Math.floor(val / 10000);
+      const rem = val % 10000;
+      return rem > 0 ? `${uk}억 ${rem.toLocaleString()}만` : `${uk}억`;
+    }
+    return `${val.toLocaleString()}만`;
+  }
+
+  function ratioValue(priceManwon, gongsiManwon) {
+    if (!gongsiManwon) return 0;
+    return priceManwon / gongsiManwon * 100;
+  }
+
+  function ratioTextOf(priceManwon, gongsiManwon) {
+    const ratio = ratioValue(priceManwon, gongsiManwon);
+    if (!ratio) return '-';
+    const rounded = Math.round(ratio * 10) / 10;
+    return (rounded % 1 === 0) ? `${Math.round(rounded)}%` : `${rounded.toFixed(1)}%`;
+  }
+
+  function ratioClassOf(priceManwon, gongsiManwon) {
+    const ratio = ratioValue(priceManwon, gongsiManwon);
+    if (ratio <= 100) return 'gs-ratio-low';
+    if (ratio <= 110) return 'gs-ratio-mid';
+    return 'gs-ratio-high';
+  }
+
+  function gongsiCellHtml(r) {
+    if (!r.articleNo) {
+      return `<span class="gs-none" title="매물번호를 찾지 못했습니다. 목록에서 '매물목록 펼치기' 후 다시 수집해 주세요.">―</span>`;
+    }
+    const g = gongsiCache.get(r.articleNo);
+    if (!g) {
+      return `<button type="button" class="gs-btn" title="이 매물의 공시가 조회 (호가 대비 비율 포함)">조회</button>`;
+    }
+    if (g.status === 'loading') return `<span class="gs-wait">조회중…</span>`;
+    if (g.status === 'error') {
+      return `<button type="button" class="gs-btn gs-btn-err" title="${escHtml((g.error || '조회 실패') + ' · 다시 조회')}">재시도</button>`;
+    }
+    if (g.status === 'none') {
+      return `<span class="gs-none" title="${escHtml(g.reason || '공시가 정보 없음')}">공시가 없음</span>`;
+    }
+    const amount = `${g.prefix || ''}${formatGongsiManwon(g.price)}`;
+    const ratio = ratioTextOf(r.priceManwon, g.price);
+    const cls = ratioClassOf(r.priceManwon, g.price);
+    return `<div class="gs-amount">${escHtml(amount)}</div><div class="gs-ratio ${cls}" title="${escHtml(g.basis || '')}">${ratio}</div>`;
+  }
+
+  function apiUrl(path) {
+    return GONGSI_API + path;
+  }
+
+  async function fetchJsonApi(path) {
+    const res = await fetch(apiUrl(path), { credentials: 'include', headers: { 'Accept': 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+
+  async function getBuildingHo(complexNumber, buildingNumber) {
+    const key = `${complexNumber}|${buildingNumber}`;
+    if (buildingHoCache.has(key)) {
+      const cached = buildingHoCache.get(key);
+      if (cached && cached.error) throw new Error(cached.error);
+      return cached;
+    }
+    try {
+      const j = await fetchJsonApi(`/front-api/v1/complex/villa/buildingHo?complexNumber=${complexNumber}&buildingNumber=${buildingNumber}`);
+      const groups = Array.isArray(j && j.result) ? j.result : [];
+      const hos = [];
+      groups.forEach(g => (Array.isArray(g) ? g : []).forEach(h => {
+        if (h && h.declaredValue && Number.isFinite(Number(h.declaredValue.price))) {
+          hos.push({
+            hoName: h.declaredValue.hoName || h.areaName || '',
+            price: Math.round(Number(h.declaredValue.price) / 10000),   // 원 → 만원
+            baseDate: h.declaredValue.baseDate || '',
+            exclusiveSpace: Number(h.exclusiveSpace) || 0,
+            supplySpace: Number(h.supplySpace) || 0
+          });
+        }
+      }));
+      buildingHoCache.set(key, hos);
+      return hos;
+    } catch (e) {
+      buildingHoCache.set(key, { error: (e && e.message) ? e.message : String(e) });
+      throw e;
+    }
+  }
+
+  // 건물의 호별 공시가 목록에서 이 매물의 호(또는 후보 범위)를 찾는다
+  function matchGongsiFromHo(hos, row) {
+    if (!hos || !hos.length) return null;
+    let cands = hos.slice();
+    let areaMatched = false;
+    const sqm = Number(row.sqm) || 0;
+    if (sqm > 0) {
+      const diffs = hos.map(h => Math.abs((Number(h.exclusiveSpace) || 0) - sqm));
+      const minDiff = Math.min.apply(null, diffs);
+      if (minDiff <= 1.2) {
+        cands = hos.filter((h, i) => diffs[i] <= minDiff + 0.25 && diffs[i] <= 1.2);
+        areaMatched = true;
+      }
+    }
+    let floorMatched = false;
+    const fm = String(row.floor || '').match(/^(\d+)\s*\//);
+    if (areaMatched && fm && cands.length > 1) {
+      const byFloor = cands.filter(h => {
+        const name = String(h.hoName || '');
+        return name.indexOf(fm[1]) === 0 && name.length > fm[1].length;
+      });
+      if (byFloor.length) { cands = byFloor; floorMatched = true; }
+    }
+    if (!cands.length) cands = hos.slice();
+
+    const prices = Array.from(new Set(cands.map(h => Number(h.price)))).filter(n => n > 0).sort((a, b) => a - b);
+    if (!prices.length) return null;
+    const names = Array.from(new Set(cands.map(h => h.hoName).filter(Boolean)));
+    const nameList = names.slice(0, 6).join('·') + (names.length > 6 ? ' 외' : '');
+    const exSpaces = Array.from(new Set(cands.map(h => Number(h.exclusiveSpace) || 0).filter(n => n > 0)));
+    const areaTxt = exSpaces.length === 1 ? ` · 전용 ${exSpaces[0]}㎡` : '';
+    const rawDate = (cands.find(h => h.baseDate) || {}).baseDate || '';
+    const baseTxt = rawDate ? rawDate.replace(/-/g, '.') : '2026.1.1';
+
+    if (prices.length === 1) {
+      const how = floorMatched
+        ? `층(${fm[1]}층)·전용면적 일치`
+        : (cands.length === 1 ? '전용면적 일치' : '동일 면적 호 공시가 동일');
+      return {
+        price: prices[0], min: prices[0], max: prices[0], exact: true, prefix: '',
+        hoNames: names,
+        basis: `${baseTxt} 공시가 ${formatGongsiManwon(prices[0])}원 · ${nameList}호 (${how}${areaTxt})`
+      };
+    }
+    const min = prices[0];
+    const max = prices[prices.length - 1];
+    const why = areaMatched ? '층 미표기 등' : '전용면적 일치하는 호 없음';
+    return {
+      price: max, min, max, exact: false, prefix: '~',
+      hoNames: names,
+      basis: `호 특정 불가(${why}) · 후보 ${names.length}세대 공시가 ${formatGongsiManwon(min)}~${formatGongsiManwon(max)} 중 최고 기준 (${nameList}호${areaTxt})`
+    };
+  }
+
+  function rowElByIndex(idx) {
+    const panel = document.getElementById('custom-villa-panel');
+    if (!panel) return null;
+    return panel.querySelector(`tr.villa-row[data-idx="${idx}"]`);
+  }
+
+  function refreshGongsiCells(articleNo) {
+    lastRows.forEach((r, idx) => {
+      if (r.articleNo !== articleNo) return;
+      const tr = rowElByIndex(idx);
+      if (!tr) return;
+      const td = tr.querySelector('td.c-gongsi');
+      if (td) td.innerHTML = gongsiCellHtml(r);
+    });
+    updateGongsiButtons();
+  }
+
+  function refreshTagCells(articleNo) {
+    lastRows.forEach((r, idx) => {
+      if (r.articleNo !== articleNo) return;
+      const tr = rowElByIndex(idx);
+      if (!tr) return;
+      const v = getVirtualInfo(r);
+      tr.classList.toggle('v1f', !!v.isVirtual1F);
+      if (v.isVirtual1F && v.cues.length) tr.title = v.cues.join(', ');
+      else tr.removeAttribute('title');
+      const td = tr.querySelector('td.c-floor');
+      if (td) td.innerHTML = formatFloorCell(r);
+    });
+  }
+
+  async function loadDetailDescription(articleNo) {
+    if (!articleNo || detailDescCache.has(articleNo)) return;
+    try {
+      const res = await fetch(apiUrl(`/articles/${articleNo}`), { credentials: 'include' });
+      if (!res.ok) return;
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      let node = doc.querySelector('[data-sentry-component="ArticleRealtorDescription"]');
+      if (!node) node = doc.querySelector('span[class*="description"]');
+      const desc = node ? (node.textContent || '').replace(/\s+/g, ' ').trim() : '';
+      detailDescCache.set(articleNo, desc);
+      if (desc) refreshTagCells(articleNo);
+    } catch (e) { /* 상세 설명은 보조 정보라 실패해도 무시 */ }
+  }
+
+  async function lookupGongsiForArticle(articleNo, rowHint) {
+    if (!articleNo) return;
+    const cached = gongsiCache.get(articleNo);
+    if (cached && (cached.status === 'loading' || cached.status === 'done' || cached.status === 'none')) return;
+    const row = rowHint || lastRows.find(r => r.articleNo === articleNo);
+    if (!row) return;
+
+    gongsiCache.set(articleNo, { status: 'loading' });
+    refreshGongsiCells(articleNo);
+
+    let result;
+    try {
+      const tax = await fetchJsonApi(`/front-api/v1/article/tax?articleNumber=${articleNo}`);
+      const info = (tax && tax.result && tax.result.articleInfo) || {};
+      const complexNumber = info.complexNumber;
+      const buildingNumber = info.buildingNumber;
+      if (!complexNumber || !buildingNumber) {
+        result = { status: 'none', reason: '네이버부동산에 이 매물의 단지·호별 공시가 정보가 없습니다(빌라/연립 단독 매물 등)' };
+      } else {
+        const hos = await getBuildingHo(complexNumber, buildingNumber);
+        const m = matchGongsiFromHo(hos, row);
+        result = m
+          ? Object.assign({ status: 'done' }, m)
+          : { status: 'none', reason: '이 건물의 호별 공시가가 네이버부동산에 등록되어 있지 않습니다' };
+      }
+    } catch (e) {
+      result = { status: 'error', error: (e && e.message) ? e.message : '조회 실패' };
+    }
+    gongsiCache.set(articleNo, result);
+    refreshGongsiCells(articleNo);
+
+    // 상세 페이지의 중개사 설명(전체 텍스트)으로 실1층/공부반지 태그 갱신
+    await loadDetailDescription(articleNo);
+
+    // 과다 요청 방지: 건당 0.4~0.8초 간격
+    await sleep(400 + Math.random() * 400);
+  }
+
+  function gongsiSettled(articleNo) {
+    const g = gongsiCache.get(articleNo);
+    return !!(g && (g.status === 'done' || g.status === 'none'));
+  }
+
+  function updateGongsiButtons() {
+    const btn = document.getElementById('btn-gongsi-all');
+    const prog = document.getElementById('villa-gongsi-progress');
+    const total = lastRows.length;
+    const looked = lastRows.filter(r => r.articleNo && gongsiSettled(r.articleNo)).length;
+
+    if (btn) {
+      if (gongsiRunning) {
+        btn.textContent = gongsiStop ? '중지 중…' : `■ 중지 (${gongsiProgress.done}/${gongsiProgress.total})`;
+        btn.style.background = '#b91c1c';
+      } else {
+        const allSettled = total > 0 && lastRows.filter(r => r.articleNo).every(r => gongsiSettled(r.articleNo));
+        btn.textContent = allSettled ? '공시가 다시 조회' : '공시가 순차조회';
+        btn.style.background = allSettled ? '#334155' : '#0f766e';
+      }
+    }
+    if (prog) {
+      if (gongsiRunning) {
+        const pct = gongsiProgress.total ? Math.round(gongsiProgress.done / gongsiProgress.total * 100) : 0;
+        prog.style.display = '';
+        prog.textContent = `공시가 조회 중 ${gongsiProgress.done}/${gongsiProgress.total} (${pct}%) · 건당 0.4~0.8초 간격`;
+      } else if (looked > 0) {
+        prog.style.display = '';
+        prog.textContent = `공시가 조회 ${looked}/${total}건 완료`;
+      } else {
+        prog.style.display = 'none';
+        prog.textContent = '';
+      }
+    }
+  }
+
+  async function runAllGongsi() {
+    if (gongsiRunning) {
+      gongsiStop = true;
+      updateGongsiButtons();
+      return;
+    }
+    const withArticle = lastRows.filter(r => r.articleNo);
+    const allSettled = withArticle.length > 0 && withArticle.every(r => gongsiSettled(r.articleNo));
+    if (allSettled) {
+      withArticle.forEach(r => gongsiCache.delete(r.articleNo));
+      renderPanel(cachedRawRows);
+    }
+    const targets = lastRows.filter(r => r.articleNo && !gongsiSettled(r.articleNo));
+    if (!targets.length) return;
+
+    gongsiRunning = true;
+    gongsiStop = false;
+    gongsiProgress = { done: 0, total: targets.length };
+    updateGongsiButtons();
+
+    let done = 0;
+    for (const t of targets) {
+      if (gongsiStop) break;
+      await lookupGongsiForArticle(t.articleNo, t);
+      done++;
+      gongsiProgress = { done, total: targets.length };
+      updateGongsiButtons();
+    }
+    gongsiRunning = false;
+    gongsiStop = false;
+    updateGongsiButtons();
+  }
+
+  function ensurePanelStyle() {
+    if (document.getElementById('villa-panel-style')) return;
+    const st = document.createElement('style');
+    st.id = 'villa-panel-style';
+    st.textContent = `
+#custom-villa-panel { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#custom-villa-panel * { box-sizing: border-box; }
+#custom-villa-panel .vp-handle { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:11px 14px; background:#1e293b; border-bottom:1px solid #334155; cursor:move; flex-shrink:0; }
+#custom-villa-panel .vp-title { display:flex; align-items:center; gap:8px; min-width:0; }
+#custom-villa-panel .vp-dots { color:#64748b; font-size:13px; }
+#custom-villa-panel .vp-title strong { font-size:13.5px; color:#f8fafc; white-space:nowrap; }
+#custom-villa-panel .vp-count { background:#0f172a; color:#38bdf8; border:1px solid #334155; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600; white-space:nowrap; }
+#custom-villa-panel .vp-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+#custom-villa-panel .vp-btn { background:#334155; color:#e2e8f0; border:none; border-radius:6px; padding:5px 10px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }
+#custom-villa-panel .vp-btn:hover { filter:brightness(1.15); }
+#custom-villa-panel .vp-stats { padding:10px 14px 8px; background:#0f172a; border-bottom:1px solid #1e293b; flex-shrink:0; }
+#custom-villa-panel .vp-stat-row { display:grid; grid-template-columns:repeat(3, 1fr); gap:7px; }
+#custom-villa-panel .vp-stat { background:#1e293b; border:1px solid #334155; border-radius:8px; padding:7px 6px; text-align:center; transition:border-color 0.12s ease; }
+#custom-villa-panel #card-min-pp { cursor:pointer; }
+#custom-villa-panel #card-min-pp:hover { border-color:#38bdf8; }
+#custom-villa-panel #card-max-pp { cursor:pointer; }
+#custom-villa-panel #card-max-pp:hover { border-color:#f59e0b; }
+#custom-villa-panel .vp-stat-k { color:#94a3b8; font-size:11.5px; margin-bottom:2px; }
+#custom-villa-panel .vp-stat-v { font-weight:700; font-size:12.5px; }
+#custom-villa-panel .vp-picked { margin-top:6px; min-height:15px; color:#cbd5e1; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#custom-villa-panel .vp-progress { margin-top:4px; color:#5eead4; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 6px 18px; }
+#custom-villa-panel table.vp-table { width:100%; min-width:520px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+#custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#1e293b; color:#a8b6c9; font-size:12px; font-weight:700; padding:9px 6px; white-space:nowrap; border-bottom:1px solid #475569; }
+#custom-villa-panel tbody td { padding:9px 6px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#cbd5e1; border-bottom:1px solid rgba(51,65,85,0.45); }
+#custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; }
+#custom-villa-panel th.c-num, #custom-villa-panel td.c-num { text-align:right; }
+#custom-villa-panel th.c-floor-h, #custom-villa-panel td.c-floor { text-align:left; }
+#custom-villa-panel th.c-gongsi-h, #custom-villa-panel td.c-gongsi { text-align:right; }
+#custom-villa-panel td.c-dong { color:#cbd5e1; font-weight:500; }
+#custom-villa-panel td.c-pp { color:#38bdf8; font-weight:700; }
+#custom-villa-panel td.c-price { color:#f8fafc; font-weight:600; }
+#custom-villa-panel tr.villa-group td { background:#1e293b; border-top:1px solid #475569; border-bottom:1px solid #334155; padding:7px 8px; text-align:left; }
+#custom-villa-panel .vg-dong { color:#f1f5f9; font-weight:700; font-size:12px; }
+#custom-villa-panel .vg-avg { color:#94a3b8; font-weight:400; margin-left:6px; font-size:12px; }
+#custom-villa-panel tr.villa-row { background:rgba(15,23,42,0); cursor:pointer; }
+#custom-villa-panel tr.villa-row.alt { background:rgba(148,163,184,0.07); }
+#custom-villa-panel tr.villa-row.v1f { background:rgba(251,191,36,0.10); }
+#custom-villa-panel tr.villa-row.alt.v1f { background:rgba(251,191,36,0.14); }
+#custom-villa-panel tr.villa-row:hover { background:rgba(56,189,248,0.18) !important; }
+#custom-villa-panel tr.villa-row.selected { background:rgba(56,189,248,0.26) !important; outline:1px solid #38bdf8; box-shadow:inset 3px 0 0 #38bdf8; }
+#custom-villa-panel .v1f-badge { display:inline-block; margin-top:2px; padding:1px 5px; border-radius:5px; background:rgba(251,191,36,0.18); border:1px solid rgba(251,191,36,0.6); color:#fbbf24; font-size:12px; font-weight:700; line-height:1.35; }
+#custom-villa-panel .gs-btn { background:#1d4ed8; color:#ffffff; border:none; border-radius:5px; padding:3px 9px; font-size:12px; font-weight:600; cursor:pointer; }
+#custom-villa-panel .gs-btn:hover { background:#2563eb; }
+#custom-villa-panel .gs-btn-err { background:#7f1d1d; }
+#custom-villa-panel .gs-amount { color:#f8fafc; font-weight:700; font-size:12px; line-height:1.3; }
+#custom-villa-panel .gs-ratio { display:inline-block; margin-top:2px; padding:1px 6px; border-radius:999px; font-size:12px; font-weight:700; line-height:1.35; }
+#custom-villa-panel .gs-ratio-low { background:rgba(52,211,153,0.18); color:#34d399; border:1px solid rgba(52,211,153,0.55); }
+#custom-villa-panel .gs-ratio-mid { background:rgba(251,191,36,0.16); color:#fbbf24; border:1px solid rgba(251,191,36,0.55); }
+#custom-villa-panel .gs-ratio-high { background:rgba(251,113,133,0.14); color:#fb7185; border:1px solid rgba(251,113,133,0.5); }
+#custom-villa-panel .gs-wait { color:#5eead4; font-size:12px; }
+#custom-villa-panel .gs-none { color:#94a3b8; font-size:12px; }
+#custom-villa-panel #villa-panel-resize-handle { position:absolute; right:4px; bottom:4px; width:14px; height:14px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:flex-end; color:#64748b; font-size:11px; line-height:1; }
+`;
+    document.head.appendChild(st);
   }
 
   function focusRowInTable(row) {
@@ -271,22 +675,16 @@
     const targetIdx = lastRows.findIndex(item => item === row || item.id === row.id);
     if (targetIdx < 0) return;
 
-    panel.querySelectorAll('tr.villa-row[data-table-selected="1"]').forEach(tr => {
+    panel.querySelectorAll('tr.villa-row.selected').forEach(tr => {
+      tr.classList.remove('selected');
       tr.removeAttribute('data-table-selected');
-      tr.style.outline = '';
-      tr.style.boxShadow = '';
-      const idx = parseInt(tr.getAttribute('data-idx'), 10);
-      const orig = lastRows[idx];
-      tr.style.backgroundColor = orig?.isVirtual1F ? 'rgba(251, 191, 36, 0.08)' : '';
     });
 
     const targetTr = panel.querySelector(`tr.villa-row[data-idx="${targetIdx}"]`);
     if (!targetTr) return;
 
+    targetTr.classList.add('selected');
     targetTr.setAttribute('data-table-selected', '1');
-    targetTr.style.backgroundColor = 'rgba(56, 189, 248, 0.24)';
-    targetTr.style.outline = '1px solid #38bdf8';
-    targetTr.style.boxShadow = 'inset 3px 0 0 #38bdf8';
     targetTr.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
@@ -308,10 +706,15 @@
     focusRowInTable(row);
 
     const prefix = labelPrefix ? `[${labelPrefix}] ` : '';
-    const cueNote = row.isVirtual1F && row.virtual1FCues.length
-      ? ` · [${row.virtual1FCues.join(', ')}]`
+    const v = getVirtualInfo(row);
+    const cueNote = v.isVirtual1F && v.cues.length
+      ? ` · [${v.cues.join(', ')}]`
       : '';
-    pickedInfo = `${prefix}${row.dong} · ${row.pyeong.toFixed(1)}평 · @${row.perPyeong.toLocaleString()} · ${formatManwon(row.priceManwon)} · ${row.floor} · ${row.yearBuilt} · ${row.roomsBath}${cueNote}`;
+    const g = row.articleNo ? gongsiCache.get(row.articleNo) : null;
+    const gongsiNote = g && g.status === 'done'
+      ? ` · 공시가 ${g.prefix || ''}${formatGongsiManwon(g.price)} (${ratioTextOf(row.priceManwon, g.price)})`
+      : '';
+    pickedInfo = `${prefix}${row.dong} · ${row.pyeong.toFixed(1)}평 · @${row.perPyeong.toLocaleString()} · ${formatManwon(row.priceManwon)}${gongsiNote} · ${row.floor} · ${row.yearBuilt} · ${row.roomsBath}${cueNote}`;
     const infoEl = document.getElementById('villa-picked-info');
     if (infoEl) infoEl.textContent = pickedInfo;
   }
@@ -438,8 +841,8 @@
         const rect = panel.getBoundingClientRect();
         const maxW = Math.min(window.innerWidth * 0.92, window.innerWidth - rect.left - 8);
         const maxH = Math.min(window.innerHeight * 0.92, window.innerHeight - rect.top - 8);
-        const nextW = Math.min(Math.max(420, maxW), Math.max(420, startW + (e.clientX - startX)));
-        const nextH = Math.min(Math.max(240, maxH), Math.max(240, startH + (e.clientY - startY)));
+        const nextW = Math.min(Math.max(480, maxW), Math.max(480, startW + (e.clientX - startX)));
+        const nextH = Math.min(Math.max(260, maxH), Math.max(260, startH + (e.clientY - startY)));
         panel.style.width = `${nextW}px`;
         panel.style.height = `${nextH}px`;
         panel.style.maxHeight = 'none';
@@ -456,9 +859,7 @@
 
   function renderPanel(rows) {
     cachedRawRows = rows;
-    const groupedAll = groupAndSortByDong(rows);
-    const virtual1FCount = groupedAll.filter(r => r.isVirtual1F).length;
-    const displayRows = onlyVirtual1F ? groupedAll.filter(r => r.isVirtual1F) : groupedAll;
+    const displayRows = groupAndSortByDong(rows);
     lastRows = displayRows;
 
     let minRow = null;
@@ -475,17 +876,18 @@
     const maxP = maxRow ? maxRow.perPyeong : 0;
     const avgP = displayRows.length ? Math.round(sumP / displayRows.length) : 0;
 
+    ensurePanelStyle();
+
     let panel = document.getElementById('custom-villa-panel');
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 510px; height: 70vh;
-        min-width: 420px; min-height: 240px;
+        position: fixed; top: 56px; right: 48px; width: 640px; max-width: 96vw; height: 72vh;
+        min-width: 480px; min-height: 260px;
         background: rgba(15, 23, 42, 0.97); color: #f8fafc; border: 1px solid #334155;
         border-radius: 12px; z-index: 999999;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
-        font-size: 12px; font-variant-numeric: tabular-nums;
         box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55); overflow: hidden;
         display: ${isMinimized ? 'none' : 'flex'}; flex-direction: column;
       `;
@@ -499,75 +901,89 @@
       const isNewGroup = r.dong !== prevDong;
       prevDong = r.dong;
       const groupHeaderHtml = isNewGroup ? `
-        <tr style="background:#1e293b; border-top:1px solid #475569; border-bottom:1px solid #334155;">
-          <td colspan="7" style="text-align:left; padding:7px 8px; color:#f1f5f9; font-weight:700; font-size:11.5px; letter-spacing:-0.01em;">
-            ${r.dong} <span style="color:#94a3b8; font-weight:400; margin-left:4px;">· 평균 @${r.groupAvgPerPyeong.toLocaleString()}</span>
+        <tr class="villa-group">
+          <td colspan="8">
+            <span class="vg-dong">${escHtml(r.dong)}</span><span class="vg-avg">평균 @${r.groupAvgPerPyeong.toLocaleString()}</span>
           </td>
         </tr>
       ` : '';
 
-      const rowBg = r.isVirtual1F ? 'background:rgba(251, 191, 36, 0.08);' : '';
-      const titleAttr = r.isVirtual1F && r.virtual1FCues.length
-        ? ` title="${r.virtual1FCues.join(', ')}"`
+      const v = getVirtualInfo(r);
+      const rowCls = ['villa-row', (i % 2 === 1 ? 'alt' : ''), (v.isVirtual1F ? 'v1f' : '')].filter(Boolean).join(' ');
+      const titleAttr = v.isVirtual1F && v.cues.length
+        ? ` title="${escHtml(v.cues.join(', '))}"`
         : '';
 
       return `
         ${groupHeaderHtml}
-        <tr class="villa-row" data-idx="${i}"${titleAttr} style="${rowBg} border-bottom:1px solid rgba(51, 65, 85, 0.45); cursor:pointer; transition:background-color 0.12s ease;">
-          <td style="text-align:left; padding:7px 5px; color:#cbd5e1; font-weight:500;">${r.dong}</td>
-          <td style="text-align:left; padding:7px 5px; color:#e2e8f0;">${r.pyeong.toFixed(1)}평</td>
-          <td style="padding:7px 5px; color:#38bdf8; font-weight:700;">@${r.perPyeong.toLocaleString()}</td>
-          <td style="padding:7px 5px; color:#f8fafc;">${formatManwon(r.priceManwon)}</td>
-          <td style="padding:7px 5px; color:#94a3b8;">${formatFloorCell(r)}</td>
-          <td style="padding:7px 5px; color:#cbd5e1;">${r.yearBuilt}</td>
-          <td style="padding:7px 5px; color:#cbd5e1;">${r.roomsBath}</td>
+        <tr class="${rowCls}" data-idx="${i}"${titleAttr}>
+          <td class="c-dong">${escHtml(r.dong)}</td>
+          <td class="c-num">${r.pyeong.toFixed(1)}평</td>
+          <td class="c-num c-pp">@${r.perPyeong.toLocaleString()}</td>
+          <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
+          <td class="c-gongsi">${gongsiCellHtml(r)}</td>
+          <td class="c-floor">${formatFloorCell(r)}</td>
+          <td class="c-num c-year">${escHtml(r.yearBuilt)}</td>
+          <td class="c-num c-room">${escHtml(r.roomsBath)}</td>
         </tr>
       `;
     }).join('');
 
     panel.innerHTML = `
-      <div id="villa-panel-drag-handle" style="display:flex; justify-content:space-between; align-items:center; padding:11px 14px; background:#1e293b; border-bottom:1px solid #334155; cursor:move; flex-shrink:0;">
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span style="color:#64748b; font-size:13px;">⋮⋮</span>
-          <strong style="font-size:13px; color:#f8fafc;">매물 수집</strong>
-          <span style="background:#0f172a; color:#38bdf8; border:1px solid #334155; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:600;">${displayRows.length}건</span>
+      <div id="villa-panel-drag-handle" class="vp-handle">
+        <div class="vp-title">
+          <span class="vp-dots">⋮⋮</span>
+          <strong>매물 수집</strong>
+          <span class="vp-count">${displayRows.length}건</span>
         </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <button id="btn-filter-1f" style="background:${onlyVirtual1F ? '#d97706' : '#334155'}; color:#ffffff; border:none; border-radius:6px; padding:5px 9px; font-size:11px; font-weight:600; cursor:pointer;">실1층만 (${virtual1FCount})</button>
-          <button id="btn-minimize-panel" title="창 숨기기" style="background:#334155; color:#e2e8f0; border:none; border-radius:6px; padding:5px 8px; font-size:11.5px; font-weight:600; cursor:pointer;">숨김</button>
+        <div class="vp-actions">
+          <button id="btn-gongsi-all" type="button" class="vp-btn" title="표의 모든 매물 공시가를 건당 0.4~0.8초 간격으로 차례로 조회합니다 (다시 누르면 중지)">공시가 순차조회</button>
+          <button id="btn-minimize-panel" type="button" class="vp-btn" title="창 숨기기">숨김</button>
         </div>
       </div>
 
       <div id="villa-panel-body" style="display:flex; flex-direction:column; flex:1; min-height:0; position:relative;">
-        <div style="padding:10px 14px; background:#0f172a; border-bottom:1px solid #1e293b; flex-shrink:0;">
-          <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:7px;">
-            <div id="card-min-pp" title="클릭 시 최저 평당가 매물 위치 확인" style="background:#1e293b; border:1px solid #334155; border-radius:8px; padding:7px 6px; text-align:center; cursor:pointer; transition:border-color 0.12s ease;">
-              <div style="color:#94a3b8; font-size:10px; margin-bottom:2px;">최저 평당가</div>
-              <div style="color:#38bdf8; font-weight:700; font-size:12px;">@${minP.toLocaleString()}</div>
+        <div class="vp-stats">
+          <div class="vp-stat-row">
+            <div id="card-min-pp" class="vp-stat" title="클릭 시 최저 평당가 매물 위치 확인">
+              <div class="vp-stat-k">최저 평당가</div>
+              <div class="vp-stat-v" style="color:#38bdf8;">@${minP.toLocaleString()}</div>
             </div>
-            <div style="background:#1e293b; border:1px solid #334155; border-radius:8px; padding:7px 6px; text-align:center;">
-              <div style="color:#94a3b8; font-size:10px; margin-bottom:2px;">평균 평당가</div>
-              <div style="color:#e2e8f0; font-weight:700; font-size:12px;">@${avgP.toLocaleString()}</div>
+            <div class="vp-stat">
+              <div class="vp-stat-k">평균 평당가</div>
+              <div class="vp-stat-v" style="color:#e2e8f0;">@${avgP.toLocaleString()}</div>
             </div>
-            <div id="card-max-pp" title="클릭 시 최고 평당가 매물 위치 확인" style="background:#1e293b; border:1px solid #334155; border-radius:8px; padding:7px 6px; text-align:center; cursor:pointer; transition:border-color 0.12s ease;">
-              <div style="color:#94a3b8; font-size:10px; margin-bottom:2px;">최고 평당가</div>
-              <div style="color:#f59e0b; font-weight:700; font-size:12px;">@${maxP.toLocaleString()}</div>
+            <div id="card-max-pp" class="vp-stat" title="클릭 시 최고 평당가 매물 위치 확인">
+              <div class="vp-stat-k">최고 평당가</div>
+              <div class="vp-stat-v" style="color:#f59e0b;">@${maxP.toLocaleString()}</div>
             </div>
           </div>
-          <div id="villa-picked-info" style="margin-top:6px; min-height:15px; color:#cbd5e1; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${pickedInfo}</div>
+          <div id="villa-picked-info" class="vp-picked">${escHtml(pickedInfo)}</div>
+          <div id="villa-gongsi-progress" class="vp-progress" style="display:none;"></div>
         </div>
 
-        <div style="overflow-y:auto; padding:0 12px 18px; flex:1;">
-          <table style="width:100%; border-collapse:collapse; text-align:right;">
+        <div id="villa-table-wrap">
+          <table class="vp-table">
+            <colgroup>
+              <col style="width:17%">
+              <col style="width:10%">
+              <col style="width:14%">
+              <col style="width:13%">
+              <col style="width:16%">
+              <col style="width:13%">
+              <col style="width:7%">
+              <col style="width:10%">
+            </colgroup>
             <thead>
-              <tr style="border-bottom:1px solid #475569; color:#94a3b8; font-size:11px;">
-                <th style="text-align:left; padding:7px 5px;">동</th>
-                <th style="text-align:left; padding:7px 5px;">평수</th>
-                <th id="th-sort-pp" style="padding:7px 5px; cursor:pointer; color:#38bdf8; font-weight:700;">@평당가 ${ascSort ? '▲' : '▼'}</th>
-                <th style="padding:7px 5px;">가격</th>
-                <th style="padding:7px 5px;">층</th>
-                <th style="padding:7px 5px;">연식</th>
-                <th style="padding:7px 5px;">방/욕실</th>
+              <tr>
+                <th class="c-dong">동</th>
+                <th class="c-num">평수</th>
+                <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#38bdf8;">@평당가 ${ascSort ? '▲' : '▼'}</th>
+                <th class="c-num">가격</th>
+                <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가">공시가 · 비율</th>
+                <th class="c-floor-h">층</th>
+                <th class="c-num">연식</th>
+                <th class="c-num">방/욕</th>
               </tr>
             </thead>
             <tbody>
@@ -576,7 +992,7 @@
           </table>
         </div>
 
-        <div id="villa-panel-resize-handle" title="크기 조절" style="position:absolute; right:4px; bottom:4px; width:14px; height:14px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:flex-end; color:#64748b; font-size:11px; line-height:1;">◢</div>
+        <div id="villa-panel-resize-handle" title="크기 조절">◢</div>
       </div>
     `;
 
@@ -588,40 +1004,24 @@
 
     const minCard = document.getElementById('card-min-pp');
     const maxCard = document.getElementById('card-max-pp');
-    if (minCard && minRow) {
-      minCard.onmouseenter = () => { minCard.style.borderColor = '#38bdf8'; };
-      minCard.onmouseleave = () => { minCard.style.borderColor = '#334155'; };
-      minCard.onclick = () => focusListing(minRow, '최저');
-    }
-    if (maxCard && maxRow) {
-      maxCard.onmouseenter = () => { maxCard.style.borderColor = '#f59e0b'; };
-      maxCard.onmouseleave = () => { maxCard.style.borderColor = '#334155'; };
-      maxCard.onclick = () => focusListing(maxRow, '최고');
-    }
+    if (minCard && minRow) minCard.onclick = () => focusListing(minRow, '최저');
+    if (maxCard && maxRow) maxCard.onclick = () => focusListing(maxRow, '최고');
 
     panel.querySelectorAll('.villa-row').forEach(tr => {
-      tr.onmouseenter = () => {
-        if (tr.getAttribute('data-table-selected') !== '1') {
-          tr.style.backgroundColor = 'rgba(56, 189, 248, 0.14)';
-        }
-      };
-      tr.onmouseleave = () => {
-        if (tr.getAttribute('data-table-selected') !== '1') {
-          const idx = parseInt(tr.getAttribute('data-idx'), 10);
-          const orig = lastRows[idx];
-          tr.style.backgroundColor = orig?.isVirtual1F ? 'rgba(251, 191, 36, 0.08)' : '';
-        }
-      };
-      tr.onclick = () => {
+      tr.onclick = (e) => {
         const idx = parseInt(tr.getAttribute('data-idx'), 10);
-        if (lastRows[idx]) focusListing(lastRows[idx]);
+        const row = lastRows[idx];
+        if (!row) return;
+        if (e.target && e.target.closest && e.target.closest('.gs-btn')) {
+          lookupGongsiForArticle(row.articleNo, row);
+          return;
+        }
+        focusListing(row);
       };
     });
 
-    document.getElementById('btn-filter-1f').onclick = () => {
-      onlyVirtual1F = !onlyVirtual1F;
-      renderPanel(cachedRawRows);
-    };
+    const gongsiAllBtn = document.getElementById('btn-gongsi-all');
+    if (gongsiAllBtn) gongsiAllBtn.onclick = () => runAllGongsi();
     document.getElementById('btn-minimize-panel').onclick = () => {
       setMinimized(true);
     };
@@ -630,6 +1030,7 @@
       renderPanel(cachedRawRows);
     };
 
+    updateGongsiButtons();
     syncReopenButton(displayRows.length);
   }
 
