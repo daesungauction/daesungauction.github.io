@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>수도권 급매 빌라 | 호가 1.5억 이하 · 공시가 110% 이하</title>
+<meta name="description" content="네이버부동산 수도권 매매 빌라 중 호가 1.5억 이하이면서 2026.1.1 공동주택 공시가의 110% 이하로 실조회 통과한 매물만 모아 보는 대시보드">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%231d4ed8'/%3E%3Ctext x='50' y='68' font-size='54' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='700'%3E%EC%A7%91%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header class="app-header">
+  <div class="wrap">
+    <div class="title-row">
+      <h1>수도권 급매 빌라</h1>
+      <span class="badge badge-criteria">호가 1.5억 이하 · 공시가 110% 이하</span>
+    </div>
+    <p class="meta-line">
+      최근 점검 <strong id="meta-last-scan">—</strong>
+      <span class="dot">·</span>
+      업데이트 <span id="meta-updated">—</span>
+    </p>
+    <div class="stat-row" aria-label="요약">
+      <div class="stat">
+        <span class="stat-num" id="stat-total">–</span>
+        <span class="stat-label">통과 매물</span>
+      </div>
+      <div class="stat">
+        <span class="stat-num stat-borderline" id="stat-borderline">–</span>
+        <span class="stat-label" title="엄격 기준(110% 이하)을 0.1%p 넘긴 경계선 통과 매물">경계선 110%↑</span>
+      </div>
+      <div class="stat">
+        <span class="stat-num" id="stat-excluded">–</span>
+        <span class="stat-label">실조회 제외</span>
+      </div>
+      <div class="stat">
+        <span class="stat-num" id="stat-scans">–</span>
+        <span class="stat-label">점검 회차</span>
+      </div>
+    </div>
+    <p class="count-note" id="count-note"></p>
+  </div>
+  <nav class="tabs wrap" role="tablist" aria-label="메뉴">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="listings" id="tab-btn-listings">통과 매물</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="favs" id="tab-btn-favs">찜한 매물 <span class="tab-count" id="fav-count">0</span></button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="bookmarklet" id="tab-btn-bookmarklet">북마클릿</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="log" id="tab-btn-log">점검 로그</button>
+  </nav>
+</header>
+
+<main class="wrap" id="main">
+
+  <!-- ───────────── 통과 매물 ───────────── -->
+  <section class="tab-panel" id="tab-listings" role="tabpanel" aria-labelledby="tab-btn-listings">
+    <div class="card filters" id="filters">
+      <div class="filter-group">
+        <div class="filter-label">지역</div>
+        <div class="chips" id="filter-sido" role="group" aria-label="지역 구분"></div>
+        <select id="filter-sigungu" class="select" aria-label="세부 구 선택">
+          <option value="전체">세부 구 · 전체</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-label">공시가 대비율</div>
+        <div class="chips" id="filter-ratio" role="group" aria-label="공시가 대비율"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-label">위반건축물</div>
+        <div class="chips" id="filter-violation" role="group" aria-label="위반건축물"></div>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-label">호가 상한</div>
+        <div class="chips" id="filter-price" role="group" aria-label="호가 상한"></div>
+      </div>
+
+      <div class="filter-row">
+        <input id="filter-query" class="input" type="search" inputmode="search" autocomplete="off"
+               placeholder="동 · 단지명 · 매물번호 검색" aria-label="검색">
+        <select id="filter-sort" class="select" aria-label="정렬">
+          <option value="ratio">공시가 대비 낮은 순</option>
+          <option value="price">호가 낮은 순</option>
+          <option value="checked">최신 확인일 순</option>
+        </select>
+      </div>
+
+      <div class="filter-foot">
+        <button id="btn-reset" class="btn btn-ghost" type="button">필터 초기화</button>
+        <label class="toggle">
+          <input type="checkbox" id="toggle-show-hidden">
+          <span>숨긴 매물 보기 (<span id="hidden-count">0</span>)</span>
+        </label>
+      </div>
+    </div>
+
+    <p class="result-count" id="result-count" aria-live="polite"></p>
+    <div id="listing-list" class="cards"></div>
+  </section>
+
+  <!-- ───────────── 찜한 매물 ───────────── -->
+  <section class="tab-panel" id="tab-favs" role="tabpanel" aria-labelledby="tab-btn-favs" hidden>
+    <p class="result-count" id="fav-count-line"></p>
+    <div id="fav-list" class="cards"></div>
+  </section>
+
+  <!-- ───────────── 북마클릿 ───────────── -->
+  <section class="tab-panel" id="tab-bookmarklet" role="tabpanel" aria-labelledby="tab-btn-bookmarklet" hidden>
+    <div class="card bm-hero">
+      <h2 class="h2">네이버부동산 매물 수집 북마클릿 <span class="tag tag-v2">v2</span></h2>
+      <p class="bm-lead">네이버부동산 <strong>빌라·연립 매매 목록</strong> 화면에서 실행하면, 목록을 모아 <strong>동네 순위·평당가·층·연식</strong>으로 정리하고 <strong>급매 · 위반건축물</strong> 표시와 <strong>가격 상한 필터</strong>까지 붙여 주는 패널을 띄웁니다.</p>
+
+      <div class="bm-drag-row">
+        <a class="btn btn-primary btn-drag" id="bm-loader-link" href="#" draggable="true" title="이 버튼을 북마크바로 끌어다 놓으세요">⬇ 북마크바로 끌어놓기 <small>(원격 로더)</small></a>
+        <button class="btn btn-ghost" type="button" id="bm-copy-loader">로더 코드 복사</button>
+      </div>
+      <ol class="bm-steps">
+        <li>위 <strong>‘북마크바로 끌어놓기’</strong> 버튼을 크롬 북마크바(없으면 <code>Ctrl/⌘+Shift+B</code>)에 끌어다 놓습니다.</li>
+        <li>네이버부동산 <strong>빌라/연립 매매 목록</strong> 페이지에서 그 북마크를 누릅니다. (자동 수집이 끝나면 우측 상단에 패널이 뜹니다)</li>
+        <li>패널에서 <strong>가격 상한 · 급매만 · 위반 제외 · 실1층만</strong>을 켜고, 행을 누르면 원본 매물이 강조됩니다.</li>
+      </ol>
+    </div>
+
+    <div class="card bm-block">
+      <h3 class="h3">방법 1 · 원격 로더 (가장 짧음)</h3>
+      <p class="bm-sub">북마클릿이 <code>villa-deals/bookmarklet/villa_filter_v2.js</code>를 불러와 실행합니다. 이 파일을 고치면 북마클릿은 그대로 둬도 최신 버전이 적용됩니다.</p>
+      <pre class="code" id="bm-loader-code"></pre>
+      <button class="btn btn-ghost" type="button" id="bm-copy-loader-2">로더 코드 복사</button>
+    </div>
+
+    <div class="card bm-block">
+      <h3 class="h3">방법 2 · 직접 실행 (CSP·오프라인 대비 · 콘솔용)</h3>
+      <p class="bm-sub">네이버부동산 페이지가 외부 스크립트 로드를 막을 때(CSP) 씁니다. 아래 <strong>전체 코드 복사</strong> 후 브라우저 개발자도구(F12 → Console)에 붙여넣고 Enter, 또는 아래 버튼을 북마크바에 끌어놓아 실행하세요.</p>
+      <div class="bm-drag-row">
+        <a class="btn btn-primary btn-drag" id="bm-inline-link" href="#" draggable="true" title="전체 코드가 들어 있는 북마크릿 — 북마크바로 끌어놓기">⬇ 직접 실행 북마클릿 끌어놓기 <small>(전체 코드)</small></a>
+        <button class="btn btn-ghost" type="button" id="bm-copy-inline">전체 코드 복사 (콘솔용)</button>
+      </div>
+      <p class="bm-status" id="bm-status"></p>
+      <details class="bm-details">
+        <summary>전체 코드 미리보기</summary>
+        <pre class="code code-scroll" id="bm-inline-code">불러오는 중…</pre>
+      </details>
+    </div>
+
+    <div class="card bm-block">
+      <h3 class="h3">v2 기능 안내</h3>
+      <ul class="bm-features">
+        <li><strong>기존 기능 그대로</strong> — 동네 순위(<code>DONG_TIER_RANK</code>), <code>실1층만</code> 감지(공부상 반지하 · 실지상 · 반층 등), <code>@평당가</code> 정렬, <strong>최저/평균/최고 평당가 카드</strong>, 패널 <strong>드래그·리사이즈·숨김</strong>, 행 클릭 시 <strong>매물 위치 하이라이트</strong>.</li>
+        <li><strong>가격 상한 필터</strong> — <code>전체</code> / <code>1.5억↓</code> / <code>1.2억↓</code> / <code>1억↓</code>.</li>
+        <li><strong>급매 · 하락 · 절충 감지</strong> — 매물 카드 글에서 키워드를 찾아 뱃지로 표시하고 <code>급매만</code> 토글로 걸러 줍니다.</li>
+        <li><strong>위반건축물 감지</strong> — 매물 설명 글에서 위반건축물 · 무단증축 등을 찾아 붉은 뱃지로 표시하고 <code>위반 제외</code> 토글로 걸러 줍니다.</li>
+        <li><strong>상세 열기</strong> — 각 행의 <code>상세</code> 버튼을 누르면 매물을 원본에서 강조하고 상세를 연 뒤 <code>공시가격 더보기</code>를 자동으로 눌러 줍니다.</li>
+        <li><strong>목록 복사(TSV)</strong> — 지금 화면에 보이는 목록을 탭 구분 텍스트로 복사해 엑셀·메모에 바로 붙여넣습니다.</li>
+      </ul>
+      <p class="bm-note">※ 급매·위반건축물 뱃지는 매물 카드 글 기준 자동 감지라 100% 정확하지 않습니다. 최종 확인은 원본 매물 상세에서 해 주세요.</p>
+      <p class="bm-note">파일: <a href="bookmarklet/villa_filter_v2.js" target="_blank" rel="noopener">bookmarklet/villa_filter_v2.js</a></p>
+    </div>
+  </section>
+
+  <!-- ───────────── 점검 로그 ───────────── -->
+  <section class="tab-panel" id="tab-log" role="tabpanel" aria-labelledby="tab-btn-log" hidden>
+    <div class="card" id="log-summary"></div>
+
+    <h2 class="section-title">최근 점검 회차</h2>
+    <p class="section-sub">09:10 · 21:10 회차마다 네이버부동산 수도권 1.5억 이하 빌라의 신규·하락 매물을 확인하고 공시가(2026.1.1)를 실조회한 결과입니다.</p>
+    <div id="scan-list" class="scan-list"></div>
+    <button class="btn btn-ghost btn-wide" type="button" id="btn-more-scans">전체 회차 보기</button>
+
+    <h2 class="section-title">110~120% 근접 제외 <span class="h-note">참고용</span></h2>
+    <p class="section-sub">공시가 실조회 결과 110%를 넘어 제외된 매물 중, 기준에 가장 가까웠던(120% 이하) 이력입니다. 투자 추천이 아닌 참고용입니다.</p>
+    <div id="near-list" class="near-list"></div>
+
+    <details class="excluded-details" id="excluded-details">
+      <summary>공시가 실조회 제외 이력 전체 보기 (<span id="excluded-count">0</span>건)</summary>
+      <p class="section-sub">호가가 공시가의 110%를 넘어 제외됐거나(또는 공동주택 공시가 기준이 아니어서 제외된) 매물입니다. 최신 회차부터 보여 줍니다.</p>
+      <div id="excluded-list" class="near-list"></div>
+    </details>
+  </section>
+
+</main>
+
+<footer class="wrap footer">
+  <p>공시가는 국토교통부 <strong>2026.1.1 공동주택 공시가격</strong>, 호가는 네이버부동산 매매 호가 기준입니다. 매일 <strong>09:10 · 21:10</strong> 두 번 확인한 결과만 올라오며, 공시가 실조회로 <strong>호가 ≤ 공시가 110%</strong>를 통과한 매물만 ‘통과 매물’ 탭에 표시합니다.</p>
+  <p>참고용 자료이며 매매·투자 판단의 책임은 본인에게 있습니다. · <span id="footer-updated"></span></p>
+</footer>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>
