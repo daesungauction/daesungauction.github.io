@@ -127,7 +127,7 @@
     '부암동', '양정동', '부전동', '범전동', '전포동', '민락동', '대연동', '남천동', '우동', '중동'
   ]);
 
-  // 유형 1·3 전국 핵심지 버튼 공통 순회 범위: 지방 핵심 8개 시 해당 구 + 서울 25개구
+  // 유형 1·3 전국 핵심지 버튼 공통 순회 범위: 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 48개 구 전용
   const CORE_CITY_GROUPS = [
     { sido: '부산', units: BUSAN_GU },
     { sido: '대구', units: DAEGU_GU },
@@ -811,6 +811,7 @@
     return true;
   }
 
+  // (참고) 동네 토지 평당가 기준 셀 — 표에서는 평당가·실거래추정 셀로 나뉘어 쓰이고, 이 함수는 계산 검증용으로 유지
   function landPriceCellHtml(r) {
     const b = r && r.landBench;
     if (!b) return `<span class="gs-none" title="동네 토지 평당가 표본 부족">-</span>`;
@@ -1912,7 +1913,7 @@
   }
 
   // ── 유형3 전국 핵심지 · 유형1 단독·다가구 자동 순회 ──
-  // 범위: 지방 핵심 8개 시 해당 구 + 서울 25개구 (CORE_SCOPE_UNITS)
+  // 범위: 지방 핵심 8개 시 해당 48개 구 전용 (CORE_SCOPE_UNITS) · 표시 동은 ⭐ 선호 핵심지 44곳만
   async function runTypeAuto(kind) {
     const isType1 = kind === 'type1';
     if (auto25Running && auto25Program === kind) { auto25Stop = true; updateAuto25UI(); return; }
