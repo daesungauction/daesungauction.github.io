@@ -1515,8 +1515,8 @@
     incheon: '인천 11개 구·군을 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)',
     gyeonggi: '경기 47개 시·군·구를 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)'
   };
-  // 왼쪽부터 경기 · 인천 · 서울 순으로 배치 (오른쪽 끝은 기존처럼 매물 수집)
-  ['gyeonggi', 'incheon', 'seoul'].forEach((key) => {
+  // 왼쪽부터 서울 · 경기 · 인천 순으로 배치 (오른쪽 끝은 기존처럼 매물 수집)
+  ['seoul', 'gyeonggi', 'incheon'].forEach((key) => {
     const region = REGION_SETS[key];
     const b = document.createElement('button');
     b.id = region.btnId;
