@@ -2,7 +2,7 @@
 
 - 배포 주소: **https://daesungauction.github.io/villa-deals/**
 - 저장소: `daesungauction/daesungauction.github.io` 저장소의 **`villa-deals/` 하위 폴더** (기존 루트 파일은 건드리지 않음)
-- 북마클릿 v2: **https://daesungauction.github.io/villa-deals/bookmarklet/villa_filter_v2.js**
+- 북마클릿(드라이브 원본 그대로): **https://daesungauction.github.io/villa-deals/bookmarklet/villa_filter_v2.js**
 
 네이버부동산 수도권 매매 빌라(연립·다세대) 중 **호가 1.5억 이하**이면서 **2026.1.1 공동주택 공시가의 110% 이하**로 실조회 통과한 매물만 모아 보여 주는 정적 대시보드입니다. 빌드 없이 `data/listings.json`만 갱신하면 사이트에 바로 반영됩니다.
 
@@ -12,7 +12,7 @@
 |---|---|
 | **통과 매물** (기본) | 실조회 통과 매물만. 필터: 지역(시도·세부 구) / 공시가 대비율(전체·≤110%·≤100%·≤90%) / 위반건축물(전체·비해당만·해당만) / 호가 상한(전체·1억·1.2억·1.5억 이하) / 검색(동·단지·매물번호) / 정렬(대비율↑·호가↑·확인일↓). 카드의 `찜`·`숨김`은 localStorage 저장(‘숨긴 매물 보기’로 복원). |
 | **찜한 매물** | localStorage에 저장된 찜 목록. |
-| **북마클릿** | 네이버부동산 매물 수집 북마클릿 v2 — 북마크바로 끌어놓기(원격 로더) / 전체 코드 복사(콘솔용) / 사용법. |
+| **북마클릿** | 네이버부동산 매물조회 북마클릿 — 드라이브 원본 `▲ 네이버부동산 매물조회 AI 기능 코딩.txt` 그대로. 북마크바로 끌어놓기(원격 로더) / 전체 코드 복사(콘솔용) / 사용법. |
 | **점검 로그** | 회차별 점검 요약(신규·실조회·통과·이월) + 110~120% 근접 제외 표 + 실조회 제외 이력 전체. |
 
 - 통과 매물 수는 헤더에 정확히 표시합니다. 현재 **1건** = 금천구 시흥동 럭키드림하우스 1동 501호(매물 2670234798, 호가 1억 1,000만 / 공시가 9,990만 = **110.1% 경계선 통과**, 위반건축물 해당).
@@ -25,7 +25,7 @@ villa-deals/
   index.html                    화면 (정적 HTML)
   assets/style.css, assets/app.js
   data/listings.json            ★ 데이터 (이 파일만 갱신하면 반영)
-  bookmarklet/villa_filter_v2.js  네이버부동산 목록용 북마클릿 v2
+  bookmarklet/villa_filter_v2.js  네이버부동산 목록용 북마클릿 (드라이브 원본 그대로)
   tools/update.py               데이터 갱신·검증 도구 (파이썬 표준 라이브러리)
   README.md
 ```
@@ -171,15 +171,17 @@ JSON은 파일 대신 표준입력(`-`)으로도 넘길 수 있고, 객체 하�
 - `listings` 항목은 `price ≤ 150,000,000`, `ratioPct ≤ 110`(또는 `verdict: "borderline"`으로 110~111)만 허용.
 - `meta.lastScanRound` / `meta.lastScanAt` / `meta.updatedAt`은 헤더와 푸터에 그대로 표시됩니다.
 
-## 북마클릿 v2 (`bookmarklet/villa_filter_v2.js`)
+## 북마클릿 (`bookmarklet/villa_filter_v2.js`)
 
-네이버부동산 빌라·연립 매매 **목록 화면**에서 실행하는 스크립트. 기존 스크립트(동네 순위 `DONG_TIER_RANK`, `실1층만` 감지, `@평당가` 정렬, 최저/평균/최고 평당가 카드, 드래그·리사이즈·숨김, 행 클릭 하이라이트)를 유지하고 아래를 추가했습니다.
+드라이브 원본 `▲ 네이버부동산 매물조회 AI 기능 코딩.txt`를 고치지 않고 그대로 올린 네이버부동산 빌라·연립 매매 **목록 화면**용 스크립트입니다.
 
-- 가격 상한 필터: `전체` / `1.5억↓` / `1.2억↓` / `1억↓`
-- `급매` · `하락` · `절충` 키워드 뱃지 + `급매만` 토글
-- `위반건축물`(무단증축 등) 키워드 뱃지 + `위반 제외` 토글
-- 행의 `상세` 버튼(또는 `상세 열기`): 원본 매물 상세를 열고 **`공시가격 더보기`를 자동 클릭**
-- `목록 복사(TSV)`: 지금 표시 중인 목록을 탭 구분 텍스트로 복사
+- 동네 순위(`DONG_TIER_RANK`)로 묶어 보여 주고 동네별 평균 평당가 표시
+- `실1층만` 감지(공부상 반지하 · 실지상 · 반층 등) 및 필터 버튼
+- `@평당가` 정렬
+- 최저·평균·최고 평당가 카드 (누르면 해당 매물로 이동)
+- 자동 스크롤 수집(250건까지)
+- 패널 드래그·리사이즈·숨김
+- 행 클릭 시 매물 위치 하이라이트
 
 실행 방법 두 가지(사이트 ‘북마클릿’ 탭 참고):
 1. 원격 로더: `javascript:(()=>{const s=document.createElement('script');s.src='https://daesungauction.github.io/villa-deals/bookmarklet/villa_filter_v2.js?t='+Date.now();document.body.appendChild(s);})();`

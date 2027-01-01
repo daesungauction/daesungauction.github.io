@@ -656,13 +656,13 @@
         status.className = 'bm-status ok';
       })
       .catch(function (err) {
-        status.textContent = 'v2 스크립트를 불러오지 못했어요 (' + err.message + ') — 아래 주소를 직접 열어 복사해 주세요: ' + BOOKMARKLET_PATH;
+        status.textContent = '북마클릿 스크립트를 불러오지 못했어요 (' + err.message + ') — 아래 주소를 직접 열어 복사해 주세요: ' + BOOKMARKLET_PATH;
         status.className = 'bm-status err';
         $('bm-inline-code').textContent = '불러오기 실패';
       });
 
     $('bm-copy-inline').addEventListener('click', function () {
-      if (!bmSource) { toast('아직 v2 스크립트를 불러오는 중이에요.'); return; }
+      if (!bmSource) { toast('아직 북마클릿 스크립트를 불러오는 중이에요.'); return; }
       copyText(bmSource, '전체 코드를 복사했어요. 콘솔에 붙여넣고 Enter를 누르세요. (또는 북마크 URL에 붙여넣기)');
     });
   }

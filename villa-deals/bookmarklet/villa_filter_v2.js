@@ -4,22 +4,12 @@
   document.getElementById('custom-villa-panel')?.remove();
   document.getElementById('custom-villa-reopen-btn')?.remove();
 
-  // ─────────────────────────────────────────────────────────────
-  // 네이버부동산 빌라·연립 매매 목록 수집 + 급매 빌라 v2 필터
-  //  v2 추가: 가격 상한(전체/1.5억↓/1.2억↓/1억↓), 급매·하락·절충 뱃지+급매만,
-  //          위반건축물 뱃지+위반 제외, 상세 열기(공시가격 더보기), 목록 복사(TSV)
-  // ─────────────────────────────────────────────────────────────
-
   let ascSort = true;
   let lastRows = [];
-  let lastPickedRow = null;
   let cachedRawRows = [];
   let isScrolling = false;
   let isMinimized = false;
   let onlyVirtual1F = false;
-  let priceCap = 0;            // 0=전체, 15000(1.5억↓), 12000(1.2억↓), 10000(1억↓) — 단위: 만원
-  let onlyDeal = false;        // 급매·하락·절충 키워드가 감지된 매물만
-  let excludeViolation = false; // 위반건축물 감지 매물 제외
   let pickedInfo = '';
 
   // 일반적인 매매 시세/땅값 기준 동네 순위 (숫자가 작을수록 먼저 표시)
@@ -40,12 +30,6 @@
     '갈현동': 60, '불광동': 61, '역촌동': 62, '응암동': 63, '녹번동': 64,
     '대조동': 65, '구산동': 66, '신사동': 67, '진관동': 68
   };
-
-  function escHtml(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
 
   function parsePriceManwon(text) {
     const m = text.match(/매매\s*(?:(\d+)\s*억)?\s*([\d,]+)?/);
@@ -163,38 +147,6 @@
     };
   }
 
-  // ── v2: 급매/하락/절충 키워드 감지 (매물 카드 글 기준) ──────────────
-  function detectDealTags(text) {
-    const tags = [];
-    if (/급매|급급매|급처분|급처|초급매|특급매|급전세|급하락/.test(text)) tags.push('급매');
-    if (/하락|인하|↓|▼|가격\s*내림|가격\s*조정/.test(text)) tags.push('하락');
-    if (/절충|네고|조정\s*가능|금액\s*조정|금액\s*협의|가격\s*협의/.test(text)) tags.push('절충');
-    return tags;
-  }
-
-  // ── v2: 위반건축물 키워드 감지 (매물 설명 기준) ──────────────────
-  function detectViolation(text) {
-    if (!/위반\s*건축물|무단\s*증축|불법\s*증축|무단\s*증개축|불법\s*증개축/.test(text)) return false;
-    // "위반건축물 해당없음 / 없음 / 비해당" 처럼 부정 표기면 해당 없음
-    if (/위반\s*건축물\s*(?:해당\s*)?(?:없음|없다|아님|비해당|미해당)/.test(text)) return false;
-    if (/(?:해당\s*없음|비해당|미해당)\s*위반/.test(text)) return false;
-    return true;
-  }
-
-  function findArticleLink(card) {
-    if (!card) return null;
-    if (card.matches && card.matches('a[href*="/articles/"]')) return card;
-    return card.querySelector ? card.querySelector('a[href*="/articles/"]') : null;
-  }
-
-  function extractArticleNo(card) {
-    const a = findArticleLink(card);
-    if (!a) return '';
-    const href = a.getAttribute('href') || a.href || '';
-    const m = String(href).match(/articles\/(\d+)/);
-    return m ? m[1] : '';
-  }
-
   function collectListings() {
     const els = Array.from(document.querySelectorAll('li, a, div, article'));
     const rawCards = els.filter(el => {
@@ -222,9 +174,6 @@
       const yearBuilt = extractYearBuilt(text);
       const roomsBath = extractRoomsBath(text);
       const virtual1F = detectVirtualFirstFloor(text);
-      const dealTags = detectDealTags(text);
-      const violationHit = detectViolation(text);
-      const articleNo = extractArticleNo(card);
 
       const perPyeong = (priceManwon > 0 && pyeong > 0)
         ? Math.round(priceManwon / pyeong)
@@ -243,9 +192,6 @@
           isVirtual1F: virtual1F.isVirtual1F,
           virtual1FTag: virtual1F.tag,
           virtual1FCues: virtual1F.cues,
-          dealTags,
-          violationHit,
-          articleNo,
           el: card
         });
       }
@@ -314,24 +260,8 @@
   }
 
   function formatFloorCell(r) {
-    if (!r.isVirtual1F) return escHtml(r.floor);
-    return `${escHtml(r.floor)} <span style="display:inline-block; margin-left:3px; padding:1px 4px; border-radius:4px; background:rgba(251, 191, 36, 0.18); border:1px solid rgba(251, 191, 36, 0.55); color:#fbbf24; font-size:10px; font-weight:700; vertical-align:middle;">${escHtml(r.virtual1FTag)}</span>`;
-  }
-
-  // ── v2: 뱃지 + 상세 버튼 (한 칸에 모아 표시) ────────────────────────
-  function formatFeatureCell(r, displayIdx) {
-    const parts = [];
-    r.dealTags.forEach(t => {
-      const color = t === '급매' ? '#fb923c' : (t === '하락' ? '#38bdf8' : '#c4b5fd');
-      const bg = t === '급매' ? 'rgba(251, 146, 60, 0.18)' : (t === '하락' ? 'rgba(56, 189, 248, 0.18)' : 'rgba(196, 181, 253, 0.18)');
-      const bd = t === '급매' ? 'rgba(251, 146, 60, 0.6)' : (t === '하락' ? 'rgba(56, 189, 248, 0.6)' : 'rgba(196, 181, 253, 0.6)');
-      parts.push(`<span style="display:inline-block; margin:1px 2px 1px 0; padding:1px 4px; border-radius:4px; background:${bg}; border:1px solid ${bd}; color:${color}; font-size:10px; font-weight:700;">${escHtml(t)}</span>`);
-    });
-    if (r.violationHit) {
-      parts.push(`<span title="매물 설명에서 위반건축물·무단증축 키워드가 감지됨" style="display:inline-block; margin:1px 2px 1px 0; padding:1px 4px; border-radius:4px; background:rgba(248, 113, 113, 0.2); border:1px solid rgba(248, 113, 113, 0.7); color:#fca5a5; font-size:10px; font-weight:800;">위반</span>`);
-    }
-    parts.push(`<button class="villa-detail-btn" data-detail-idx="${displayIdx}" title="원본 매물 상세를 열고 '공시가격 더보기'를 눌러 봅니다" style="margin:1px 0 1px 2px; padding:1px 5px; border-radius:4px; background:#334155; border:1px solid #475569; color:#e2e8f0; font-size:10px; font-weight:700; cursor:pointer;">상세</button>`);
-    return parts.join('');
+    if (!r.isVirtual1F) return r.floor;
+    return `${r.floor} <span style="display:inline-block; margin-left:3px; padding:1px 4px; border-radius:4px; background:rgba(251, 191, 36, 0.18); border:1px solid rgba(251, 191, 36, 0.55); color:#fbbf24; font-size:10px; font-weight:700; vertical-align:middle;">${r.virtual1FTag}</span>`;
   }
 
   function focusRowInTable(row) {
@@ -376,136 +306,14 @@
     }
 
     focusRowInTable(row);
-    lastPickedRow = row;
 
     const prefix = labelPrefix ? `[${labelPrefix}] ` : '';
     const cueNote = row.isVirtual1F && row.virtual1FCues.length
       ? ` · [${row.virtual1FCues.join(', ')}]`
       : '';
-    const tagNote = row.dealTags && row.dealTags.length ? ` · ${row.dealTags.join('/')}` : '';
-    const vioNote = row.violationHit ? ' · 위반건축물 키워드' : '';
-    pickedInfo = `${prefix}${row.dong} · ${row.pyeong.toFixed(1)}평 · @${row.perPyeong.toLocaleString()} · ${formatManwon(row.priceManwon)} · ${row.floor} · ${row.yearBuilt} · ${row.roomsBath}${cueNote}${tagNote}${vioNote}`;
-    const infoEl = document.getElementById('villa-picked-text');
+    pickedInfo = `${prefix}${row.dong} · ${row.pyeong.toFixed(1)}평 · @${row.perPyeong.toLocaleString()} · ${formatManwon(row.priceManwon)} · ${row.floor} · ${row.yearBuilt} · ${row.roomsBath}${cueNote}`;
+    const infoEl = document.getElementById('villa-picked-info');
     if (infoEl) infoEl.textContent = pickedInfo;
-  }
-
-  // ── v2: 상세 열기 + '공시가격 더보기' 자동 클릭 ─────────────────────
-  function findClickableByText(texts) {
-    const norm = (s) => String(s || '').replace(/\s+/g, '');
-    for (const t of texts) {
-      const target = norm(t);
-      const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], span, div, p'));
-      const hits = candidates.filter(el => {
-        if (el.closest('#custom-villa-panel')) return false;
-        const txt = norm(el.innerText || el.textContent);
-        if (!txt || txt.length > 40) return false;
-        return txt.includes(target);
-      });
-      if (!hits.length) continue;
-      // 가장 안쪽 요소(다른 후보를 포함하지 않는 것) 우선, 그 안의 버튼/링크가 있으면 그것
-      const innermost = hits.filter(h => !hits.some(o => o !== h && h.contains(o)));
-      const pick = innermost[0] || hits[hits.length - 1];
-      const innerClickable = pick.querySelector && pick.querySelector('button, a, [role="button"]');
-      return innerClickable || pick;
-    }
-    return null;
-  }
-
-  function setDetailHint(text) {
-    const el = document.getElementById('villa-detail-hint');
-    if (el) el.textContent = text;
-  }
-
-  function tryOpenGongsi(attempt) {
-    if (attempt > 10) {
-      setDetailHint('‘공시가격 더보기’ 버튼을 못 찾았어요 — 상세 화면에서 직접 눌러 주세요.');
-      return;
-    }
-    const btn = findClickableByText(['공시가격 더보기', '공시 가격 더보기', '공시가격더보기']);
-    if (btn) {
-      btn.click();
-      setDetailHint('‘공시가격 더보기’ 클릭 ✓ — 단지 공시가격 탭을 확인하세요.');
-      return;
-    }
-    setDetailHint('상세 여는 중… 공시가격 더보기 찾는 중');
-    setTimeout(() => tryOpenGongsi(attempt + 1), 450);
-  }
-
-  function openDetail(row) {
-    if (!row) return;
-    focusListing(row);
-    document.querySelectorAll('[data-villa-gongsi-clicked]').forEach(el => el.removeAttribute('data-villa-gongsi-clicked'));
-
-    const link = findArticleLink(row.el);
-    if (link) {
-      link.click();
-    } else if (row.el && row.el.click) {
-      row.el.click();
-    }
-    setDetailHint('원본 매물 상세 여는 중…');
-    setTimeout(() => tryOpenGongsi(0), 500);
-  }
-
-  // ── v2: 목록 복사 (TSV) ─────────────────────────────────────────────
-  function copyToClipboardText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text).then(() => true).catch(() => fallbackCopy(text));
-    }
-    return Promise.resolve(fallbackCopy(text));
-  }
-
-  function fallbackCopy(text) {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.top = '-1000px';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      return ok;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function buildTsv() {
-    const header = ['동', '평수', '평당가(만원/평)', '가격(만원)', '가격표시', '층', '연식', '방/욕실', '급매태그', '위반건축물', '실1층', '매물번호', '링크'];
-    const lines = [header.join('\t')];
-    lastRows.forEach(r => {
-      const no = r.articleNo || '';
-      lines.push([
-        r.dong,
-        r.pyeong.toFixed(1),
-        r.perPyeong,
-        r.priceManwon,
-        formatManwon(r.priceManwon),
-        r.floor,
-        r.yearBuilt,
-        r.roomsBath,
-        (r.dealTags || []).join('/'),
-        r.violationHit ? '해당' : '',
-        r.isVirtual1F ? r.virtual1FTag : '',
-        no,
-        no ? `https://fin.land.naver.com/articles/${no}` : ''
-      ].join('\t'));
-    });
-    return lines.join('\n');
-  }
-
-  function copyTsvList(btn) {
-    const tsv = buildTsv();
-    copyToClipboardText(tsv).then(ok => {
-      const orig = btn ? btn.getAttribute('data-orig-label') || btn.textContent : '';
-      if (btn) {
-        btn.setAttribute('data-orig-label', orig);
-        btn.textContent = ok ? `복사됨 ${lastRows.length}건 ✓` : '복사 실패 — 다시 눌러 주세요';
-        setTimeout(() => { btn.textContent = orig; }, 1800);
-      }
-    });
   }
 
   function groupAndSortByDong(rows) {
@@ -618,11 +426,7 @@
       });
     }
 
-    // 재렌더링 때마다 window 리스너가 쌓이지 않게 이전 것을 제거
-    if (window.__villaV2OnMove) window.removeEventListener('mousemove', window.__villaV2OnMove);
-    if (window.__villaV2OnUp) window.removeEventListener('mouseup', window.__villaV2OnUp);
-
-    const onMove = (e) => {
+    window.addEventListener('mousemove', (e) => {
       if (dragging) {
         const maxX = Math.max(8, window.innerWidth - panel.offsetWidth - 8);
         const maxY = Math.max(8, window.innerHeight - panel.offsetHeight - 8);
@@ -640,38 +444,21 @@
         panel.style.height = `${nextH}px`;
         panel.style.maxHeight = 'none';
       }
-    };
-    const onUp = () => {
+    });
+
+    window.addEventListener('mouseup', () => {
       if (!dragging && !resizing) return;
       dragging = false;
       resizing = false;
       document.body.style.userSelect = '';
-    };
-    window.__villaV2OnMove = onMove;
-    window.__villaV2OnUp = onUp;
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }
-
-  function toolBtnHtml(id, label, active, activeColor = '#d97706', extra = '') {
-    return `<button id="${id}" ${extra} style="background:${active ? activeColor : '#334155'}; color:${active ? '#ffffff' : '#e2e8f0'}; border:none; border-radius:6px; padding:5px 8px; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">${label}</button>`;
+    });
   }
 
   function renderPanel(rows) {
     cachedRawRows = rows;
     const groupedAll = groupAndSortByDong(rows);
-
-    // 1) 가격 상한
-    const priceScoped = priceCap > 0 ? groupedAll.filter(r => r.priceManwon <= priceCap) : groupedAll;
-    const virtual1FCount = priceScoped.filter(r => r.isVirtual1F).length;
-    const dealCount = priceScoped.filter(r => (r.dealTags || []).length > 0).length;
-    const violationCount = priceScoped.filter(r => r.violationHit).length;
-
-    // 2) 토글 필터
-    let displayRows = priceScoped;
-    if (onlyVirtual1F) displayRows = displayRows.filter(r => r.isVirtual1F);
-    if (onlyDeal) displayRows = displayRows.filter(r => (r.dealTags || []).length > 0);
-    if (excludeViolation) displayRows = displayRows.filter(r => !r.violationHit);
+    const virtual1FCount = groupedAll.filter(r => r.isVirtual1F).length;
+    const displayRows = onlyVirtual1F ? groupedAll.filter(r => r.isVirtual1F) : groupedAll;
     lastRows = displayRows;
 
     let minRow = null;
@@ -693,7 +480,7 @@
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 560px; height: 72vh;
+        position: fixed; top: 56px; right: 48px; width: 510px; height: 70vh;
         min-width: 420px; min-height: 240px;
         background: rgba(15, 23, 42, 0.97); color: #f8fafc; border: 1px solid #334155;
         border-radius: 12px; z-index: 999999;
@@ -708,72 +495,51 @@
     }
 
     let prevDong = null;
-    const tbodyHtml = displayRows.length ? displayRows.map((r, i) => {
+    const tbodyHtml = displayRows.map((r, i) => {
       const isNewGroup = r.dong !== prevDong;
       prevDong = r.dong;
       const groupHeaderHtml = isNewGroup ? `
         <tr style="background:#1e293b; border-top:1px solid #475569; border-bottom:1px solid #334155;">
-          <td colspan="8" style="text-align:left; padding:7px 8px; color:#f1f5f9; font-weight:700; font-size:11.5px; letter-spacing:-0.01em;">
-            ${escHtml(r.dong)} <span style="color:#94a3b8; font-weight:400; margin-left:4px;">· 평균 @${r.groupAvgPerPyeong.toLocaleString()}</span>
+          <td colspan="7" style="text-align:left; padding:7px 8px; color:#f1f5f9; font-weight:700; font-size:11.5px; letter-spacing:-0.01em;">
+            ${r.dong} <span style="color:#94a3b8; font-weight:400; margin-left:4px;">· 평균 @${r.groupAvgPerPyeong.toLocaleString()}</span>
           </td>
         </tr>
       ` : '';
 
-      let rowBg = r.isVirtual1F ? 'background:rgba(251, 191, 36, 0.08);' : '';
-      if (r.violationHit) rowBg += 'box-shadow: inset 2px 0 0 rgba(248, 113, 113, 0.85);';
+      const rowBg = r.isVirtual1F ? 'background:rgba(251, 191, 36, 0.08);' : '';
       const titleAttr = r.isVirtual1F && r.virtual1FCues.length
-        ? ` title="${escHtml(r.virtual1FCues.join(', '))}"`
+        ? ` title="${r.virtual1FCues.join(', ')}"`
         : '';
 
       return `
         ${groupHeaderHtml}
         <tr class="villa-row" data-idx="${i}"${titleAttr} style="${rowBg} border-bottom:1px solid rgba(51, 65, 85, 0.45); cursor:pointer; transition:background-color 0.12s ease;">
-          <td style="text-align:left; padding:7px 5px; color:#cbd5e1; font-weight:500;">${escHtml(r.dong)}</td>
+          <td style="text-align:left; padding:7px 5px; color:#cbd5e1; font-weight:500;">${r.dong}</td>
           <td style="text-align:left; padding:7px 5px; color:#e2e8f0;">${r.pyeong.toFixed(1)}평</td>
           <td style="padding:7px 5px; color:#38bdf8; font-weight:700;">@${r.perPyeong.toLocaleString()}</td>
-          <td style="padding:7px 5px; color:#f8fafc;">${escHtml(formatManwon(r.priceManwon))}</td>
+          <td style="padding:7px 5px; color:#f8fafc;">${formatManwon(r.priceManwon)}</td>
           <td style="padding:7px 5px; color:#94a3b8;">${formatFloorCell(r)}</td>
-          <td style="padding:7px 5px; color:#cbd5e1;">${escHtml(r.yearBuilt)}</td>
-          <td style="padding:7px 5px; color:#cbd5e1;">${escHtml(r.roomsBath)}</td>
-          <td style="text-align:left; padding:5px 5px; white-space:nowrap;">${formatFeatureCell(r, i)}</td>
+          <td style="padding:7px 5px; color:#cbd5e1;">${r.yearBuilt}</td>
+          <td style="padding:7px 5px; color:#cbd5e1;">${r.roomsBath}</td>
         </tr>
       `;
-    }).join('') : `
-      <tr>
-        <td colspan="8" style="padding:26px 10px; text-align:center; color:#94a3b8; font-size:12px; line-height:1.6;">
-          선택한 조건에 맞는 매물이 없습니다.<br>
-          <span style="color:#64748b;">가격 상한·급매만·위반 제외·실1층만 필터를 풀어 보세요.</span>
-        </td>
-      </tr>
-    `;
+    }).join('');
 
     panel.innerHTML = `
-      <div id="villa-panel-drag-handle" style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:#1e293b; border-bottom:1px solid #334155; cursor:move; flex-shrink:0; gap:6px;">
-        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+      <div id="villa-panel-drag-handle" style="display:flex; justify-content:space-between; align-items:center; padding:11px 14px; background:#1e293b; border-bottom:1px solid #334155; cursor:move; flex-shrink:0;">
+        <div style="display:flex; align-items:center; gap:8px;">
           <span style="color:#64748b; font-size:13px;">⋮⋮</span>
-          <strong style="font-size:13px; color:#f8fafc; white-space:nowrap;">매물 수집 v2</strong>
-          <span title="현재 표시 중 / 수집 전체" style="background:#0f172a; color:#38bdf8; border:1px solid #334155; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:600; white-space:nowrap;">${displayRows.length} / ${rows.length}건</span>
+          <strong style="font-size:13px; color:#f8fafc;">매물 수집</strong>
+          <span style="background:#0f172a; color:#38bdf8; border:1px solid #334155; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:600;">${displayRows.length}건</span>
         </div>
-        <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; justify-content:flex-end;">
-          ${toolBtnHtml('btn-filter-1f', `실1층만 (${virtual1FCount})`, onlyVirtual1F)}
-          ${toolBtnHtml('btn-filter-deal', `급매만 (${dealCount})`, onlyDeal, '#c2410c')}
-          ${toolBtnHtml('btn-filter-violation', `위반 제외 (${violationCount})`, excludeViolation, '#b91c1c')}
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button id="btn-filter-1f" style="background:${onlyVirtual1F ? '#d97706' : '#334155'}; color:#ffffff; border:none; border-radius:6px; padding:5px 9px; font-size:11px; font-weight:600; cursor:pointer;">실1층만 (${virtual1FCount})</button>
           <button id="btn-minimize-panel" title="창 숨기기" style="background:#334155; color:#e2e8f0; border:none; border-radius:6px; padding:5px 8px; font-size:11.5px; font-weight:600; cursor:pointer;">숨김</button>
         </div>
       </div>
 
-      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap; padding:7px 12px; background:#111c31; border-bottom:1px solid #1e293b; flex-shrink:0;">
-        <span style="color:#94a3b8; font-size:11px; font-weight:700;">가격</span>
-        ${toolBtnHtml('btn-price-0', '전체', priceCap === 0, '#2563eb', 'data-price-cap="0"')}
-        ${toolBtnHtml('btn-price-15000', '1.5억↓', priceCap === 15000, '#2563eb', 'data-price-cap="15000"')}
-        ${toolBtnHtml('btn-price-12000', '1.2억↓', priceCap === 12000, '#2563eb', 'data-price-cap="12000"')}
-        ${toolBtnHtml('btn-price-10000', '1억↓', priceCap === 10000, '#2563eb', 'data-price-cap="10000"')}
-        <span style="flex:1;"></span>
-        <button id="btn-copy-tsv" title="지금 표시 중인 목록을 탭 구분 텍스트로 복사 (엑셀·메모 붙여넣기용)" style="background:#0f766e; color:#fff; border:none; border-radius:6px; padding:5px 9px; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap;">목록 복사(TSV)</button>
-      </div>
-
       <div id="villa-panel-body" style="display:flex; flex-direction:column; flex:1; min-height:0; position:relative;">
-        <div style="padding:9px 12px; background:#0f172a; border-bottom:1px solid #1e293b; flex-shrink:0;">
+        <div style="padding:10px 14px; background:#0f172a; border-bottom:1px solid #1e293b; flex-shrink:0;">
           <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:7px;">
             <div id="card-min-pp" title="클릭 시 최저 평당가 매물 위치 확인" style="background:#1e293b; border:1px solid #334155; border-radius:8px; padding:7px 6px; text-align:center; cursor:pointer; transition:border-color 0.12s ease;">
               <div style="color:#94a3b8; font-size:10px; margin-bottom:2px;">최저 평당가</div>
@@ -788,14 +554,10 @@
               <div style="color:#f59e0b; font-weight:700; font-size:12px;">@${maxP.toLocaleString()}</div>
             </div>
           </div>
-          <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
-            <div id="villa-picked-text" style="flex:1; min-width:0; min-height:15px; color:#cbd5e1; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(pickedInfo)}</div>
-            <button id="btn-open-detail-picked" title="선택한 매물의 원본 상세를 열고 '공시가격 더보기'를 눌러 봅니다" style="flex-shrink:0; background:#1d4ed8; color:#fff; border:none; border-radius:6px; padding:3px 8px; font-size:10.5px; font-weight:700; cursor:pointer; white-space:nowrap;">상세 열기</button>
-          </div>
-          <div id="villa-detail-hint" style="margin-top:3px; min-height:13px; color:#64748b; font-size:10.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></div>
+          <div id="villa-picked-info" style="margin-top:6px; min-height:15px; color:#cbd5e1; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${pickedInfo}</div>
         </div>
 
-        <div style="overflow-y:auto; padding:0 10px 18px; flex:1;">
+        <div style="overflow-y:auto; padding:0 12px 18px; flex:1;">
           <table style="width:100%; border-collapse:collapse; text-align:right;">
             <thead>
               <tr style="border-bottom:1px solid #475569; color:#94a3b8; font-size:11px;">
@@ -806,16 +568,12 @@
                 <th style="padding:7px 5px;">층</th>
                 <th style="padding:7px 5px;">연식</th>
                 <th style="padding:7px 5px;">방/욕실</th>
-                <th style="text-align:left; padding:7px 5px;">표시</th>
               </tr>
             </thead>
             <tbody>
               ${tbodyHtml}
             </tbody>
           </table>
-          <div style="margin-top:8px; color:#64748b; font-size:10.5px; line-height:1.5;">
-            뱃지: <span style="color:#fb923c; font-weight:700;">급매</span> · <span style="color:#38bdf8; font-weight:700;">하락</span> · <span style="color:#c4b5fd; font-weight:700;">절충</span> · <span style="color:#fca5a5; font-weight:700;">위반</span>(매물 설명 키워드 기준 자동 감지) · ‘상세’ 버튼 = 원본 상세 열고 공시가격 더보기 클릭
-          </div>
         </div>
 
         <div id="villa-panel-resize-handle" title="크기 조절" style="position:absolute; right:4px; bottom:4px; width:14px; height:14px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:flex-end; color:#64748b; font-size:11px; line-height:1;">◢</div>
@@ -860,42 +618,10 @@
       };
     });
 
-    panel.querySelectorAll('.villa-detail-btn').forEach(btnEl => {
-      btnEl.onclick = (e) => {
-        e.stopPropagation();
-        const idx = parseInt(btnEl.getAttribute('data-detail-idx'), 10);
-        if (lastRows[idx]) openDetail(lastRows[idx]);
-      };
-    });
-
-    const pickedDetailBtn = document.getElementById('btn-open-detail-picked');
-    if (pickedDetailBtn) {
-      pickedDetailBtn.onclick = () => {
-        if (lastPickedRow) openDetail(lastPickedRow);
-      };
-    }
-
     document.getElementById('btn-filter-1f').onclick = () => {
       onlyVirtual1F = !onlyVirtual1F;
       renderPanel(cachedRawRows);
     };
-    document.getElementById('btn-filter-deal').onclick = () => {
-      onlyDeal = !onlyDeal;
-      renderPanel(cachedRawRows);
-    };
-    document.getElementById('btn-filter-violation').onclick = () => {
-      excludeViolation = !excludeViolation;
-      renderPanel(cachedRawRows);
-    };
-    panel.querySelectorAll('[data-price-cap]').forEach(b => {
-      b.onclick = () => {
-        priceCap = parseInt(b.getAttribute('data-price-cap'), 10) || 0;
-        renderPanel(cachedRawRows);
-      };
-    });
-    const copyBtn = document.getElementById('btn-copy-tsv');
-    if (copyBtn) copyBtn.onclick = () => copyTsvList(copyBtn);
-
     document.getElementById('btn-minimize-panel').onclick = () => {
       setMinimized(true);
     };
