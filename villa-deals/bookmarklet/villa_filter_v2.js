@@ -492,6 +492,8 @@
     rhDongMap = new Map();
     if (rhData && rhData.data) {
       Object.keys(rhData.data).forEach(k => {
+        // 지방 3단 키(시도|구군|동)는 동 이름만으로 구를 역추정하는 이 인덱스에서 뺀다(수도권 2단 키 구군|동만 사용)
+        if (k.split('|').length !== 2) return;
         const i = k.indexOf('|');
         if (i < 0) return;
         const gu = k.slice(0, i), dong = k.slice(i + 1);
