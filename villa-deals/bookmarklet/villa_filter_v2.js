@@ -1,6 +1,9 @@
 (() => {
   document.getElementById('custom-villa-collector')?.remove();
   document.getElementById('custom-villa-collector-25')?.remove();
+  document.getElementById('custom-villa-collector-incheon')?.remove();
+  document.getElementById('custom-villa-collector-gyeonggi')?.remove();
+  document.getElementById('custom-villa-buttons')?.remove();
   document.getElementById('custom-villa-autoscroll')?.remove();
   document.getElementById('custom-villa-panel')?.remove();
   document.getElementById('custom-villa-reopen-btn')?.remove();
@@ -12,7 +15,8 @@
   let isMinimized = false;
   let pickedInfo = '';
 
-  // ── 서울 25개구 자동 순회 상태 ─────────────────────────
+  // ── 지역 자동 순회 상태 (서울 25개구 · 인천 11개 · 경기 47개) ─────────
+  // 코드는 fin.land.naver.com `front-api/v1/legalDivision/subInfoList`(legalDivisionLevelType=GUN) 실측값
   const SEOUL_GU = [
     { name: '종로구', code: '1111000000' }, { name: '중구', code: '1114000000' },
     { name: '용산구', code: '1117000000' }, { name: '성동구', code: '1120000000' },
@@ -28,13 +32,54 @@
     { name: '강남구', code: '1168000000' }, { name: '송파구', code: '1171000000' },
     { name: '강동구', code: '1174000000' }
   ];
-  const AUTO25_MAX_RATIO = 160;            // 25개구 자동 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
-  const auto25Map = new Map();             // articleNo → row (25개구 누적, 중복 제거)
-  const auto25Hidden = new Set();          // 160% 초과로 표에서 빠진 articleNo
-  let auto25Mode = false;                  // 25개구 누적 표를 보고 있는 상태
+  const INCHEON_GU = [
+    { name: '강화군', code: '2871000000' }, { name: '검단구', code: '2829000000' },
+    { name: '계양구', code: '2824500000' }, { name: '남동구', code: '2820000000' },
+    { name: '미추홀구', code: '2817700000' }, { name: '부평구', code: '2823700000' },
+    { name: '서해구', code: '2827500000' }, { name: '연수구', code: '2818500000' },
+    { name: '영종구', code: '2815500000' }, { name: '옹진군', code: '2872000000' },
+    { name: '제물포구', code: '2812500000' }
+  ];
+  const GYEONGGI_GU = [
+    { name: '가평군', code: '4182000000' }, { name: '고양시 덕양구', code: '4128100000' },
+    { name: '고양시 일산동구', code: '4128500000' }, { name: '고양시 일산서구', code: '4128700000' },
+    { name: '과천시', code: '4129000000' }, { name: '광명시', code: '4121000000' },
+    { name: '광주시', code: '4161000000' }, { name: '구리시', code: '4131000000' },
+    { name: '군포시', code: '4141000000' }, { name: '김포시', code: '4157000000' },
+    { name: '남양주시', code: '4136000000' }, { name: '동두천시', code: '4125000000' },
+    { name: '부천시 소사구', code: '4119400000' }, { name: '부천시 오정구', code: '4119600000' },
+    { name: '부천시 원미구', code: '4119200000' }, { name: '성남시 분당구', code: '4113500000' },
+    { name: '성남시 수정구', code: '4113100000' }, { name: '성남시 중원구', code: '4113300000' },
+    { name: '수원시 권선구', code: '4111300000' }, { name: '수원시 영통구', code: '4111700000' },
+    { name: '수원시 장안구', code: '4111100000' }, { name: '수원시 팔달구', code: '4111500000' },
+    { name: '시흥시', code: '4139000000' }, { name: '안산시 단원구', code: '4127300000' },
+    { name: '안산시 상록구', code: '4127100000' }, { name: '안성시', code: '4155000000' },
+    { name: '안양시 동안구', code: '4117300000' }, { name: '안양시 만안구', code: '4117100000' },
+    { name: '양주시', code: '4163000000' }, { name: '양평군', code: '4183000000' },
+    { name: '여주시', code: '4167000000' }, { name: '연천군', code: '4180000000' },
+    { name: '오산시', code: '4137000000' }, { name: '용인시 기흥구', code: '4146300000' },
+    { name: '용인시 수지구', code: '4146500000' }, { name: '용인시 처인구', code: '4146100000' },
+    { name: '의왕시', code: '4143000000' }, { name: '의정부시', code: '4115000000' },
+    { name: '이천시', code: '4150000000' }, { name: '파주시', code: '4148000000' },
+    { name: '평택시', code: '4122000000' }, { name: '포천시', code: '4165000000' },
+    { name: '하남시', code: '4145000000' }, { name: '화성시 동탄구', code: '4159700000' },
+    { name: '화성시 만세구', code: '4159100000' }, { name: '화성시 병점구', code: '4159500000' },
+    { name: '화성시 효행구', code: '4159300000' }
+  ];
+  const AUTO25_MAX_RATIO = 130;            // 자동 순회 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
+  const REGION_SETS = {
+    seoul:    { key: 'seoul',    label: '서울', btnId: 'custom-villa-collector-25',       btnText: '서울 25개구 자동', progressLabel: '서울 25개구', units: SEOUL_GU },
+    incheon:  { key: 'incheon',  label: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 11개 자동',   progressLabel: '인천 11개',   units: INCHEON_GU },
+    gyeonggi: { key: 'gyeonggi', label: '경기', btnId: 'custom-villa-collector-gyeonggi', btnText: '경기 47개 자동',   progressLabel: '경기 47개',   units: GYEONGGI_GU }
+  };
+  const REGION_KEYS = ['seoul', 'incheon', 'gyeonggi'];
+  const auto25Map = new Map();             // articleNo → row (지역 누적, 중복 제거)
+  const auto25Hidden = new Set();          // 130% 초과로 표에서 빠진 articleNo
+  let auto25Mode = false;                  // 자동 순회 누적 표를 보고 있는 상태
   let auto25Running = false;               // 순회 진행 중
   let auto25Stop = false;                  // ■ 중지 요청
-  let auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+  let auto25Region = 'seoul';              // 현재(또는 마지막) 자동 순회 지역 키
+  let auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false, progressLabel: '서울 25개구' };
   let auto25CurRatio = 0;                  // 현재 구 내 진행 비율(0~1) — 공시가 순차조회 진행에 따라 상승
   let auto25Session = 0;                   // 순회 세션(일반 매물 수집을 시작하면 진행 중 순회를 무효화)
 
@@ -275,14 +320,14 @@
     if (isScrolling) return;
     isScrolling = true;
 
-    // 일반 매물 수집(현재 구)을 시작하면 25개구 자동 누적 상태는 초기화되고, 진행 중이던 순회는 무효화된다
+    // 일반 매물 수집(현재 구)을 시작하면 자동 순회 누적 상태는 초기화되고, 진행 중이던 순회는 무효화된다
     auto25Session++;
     auto25Running = false;
     auto25Stop = false;
     auto25Mode = false;
     auto25Map.clear();
     auto25Hidden.clear();
-    auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+    auto25Progress = { idx: 0, name: '', total: 0, done: false, stopped: false, progressLabel: '' };
     auto25CurRatio = 0;
     updateAuto25UI();
 
@@ -579,7 +624,7 @@
     // 과다 요청 방지: 건당 0.4~0.8초 간격
     await sleep(400 + Math.random() * 400);
 
-    // 25개구 자동 모드: 공시가 비율이 160%를 넘으면 표에서 자동 제외
+    // 자동 순회 모드: 공시가 비율이 130%를 넘으면 표에서 자동 제외
     if (auto25Mode) applyAuto25Filter(row);
   }
 
@@ -665,7 +710,7 @@
     updateGongsiButtons();
   }
 
-  // ── 서울 25개구 자동 순회 ─────────────────────────────
+  // ── 지역 자동 순회 (서울·인천·경기) ─────────────────────
   function auto25RangeParam(v) {
     if (!v) return undefined;
     const m = String(v).trim().match(/^(\d+)?\s*-\s*(\d+)?$/);
@@ -799,7 +844,7 @@
     const out = [];
     auto25Map.forEach((r, no) => {
       if (auto25Hidden.has(no)) return;
-      if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) return; // 160% 초과는 표에서 제외 (숨김 목록 등록은 applyAuto25Filter가 담당)
+      if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) return; // 130% 초과는 표에 넣지 않음 (숨김 목록 등록은 applyAuto25Filter가 담당)
       out.push(r);
     });
     return out;
@@ -809,7 +854,7 @@
     const p = auto25Progress;
     const count = auto25VisibleRows().length;
     if (auto25Running) return `${p.idx}/${p.total} ${p.name} · ${count}건`;
-    if (auto25Mode && p.done && !p.stopped) return `서울 25개구 완료 · ${count}건`;
+    if (auto25Mode && p.done && !p.stopped) return `${p.progressLabel} 완료 · ${count}건`;
     if (auto25Mode && p.stopped) return `중지 · ${p.idx}/${p.total} ${p.name} · ${count}건`;
     return '';
   }
@@ -839,20 +884,22 @@
     if (stopBtn) stopBtn.style.display = auto25Running ? '' : 'none';
     const gongsiBtn = document.getElementById('btn-gongsi-all');
     if (gongsiBtn) gongsiBtn.style.display = auto25Running ? 'none' : '';
-    const floatBtn = document.getElementById('custom-villa-collector-25');
-    if (floatBtn) {
-      if (auto25Running) {
-        floatBtn.textContent = '■ 중지';
-        floatBtn.style.background = '#dc2626';
-        floatBtn.style.color = '#ffffff';
-        floatBtn.style.border = '1.5px solid #dc2626';
+    REGION_KEYS.forEach(key => {
+      const region = REGION_SETS[key];
+      const btnEl = document.getElementById(region.btnId);
+      if (!btnEl) return;
+      if (auto25Running && auto25Region === key) {
+        btnEl.textContent = '■ 중지';
+        btnEl.style.background = '#dc2626';
+        btnEl.style.color = '#ffffff';
+        btnEl.style.border = '1.5px solid #dc2626';
       } else {
-        floatBtn.textContent = '서울 25개구 자동';
-        floatBtn.style.background = '#ffffff';
-        floatBtn.style.color = '#02a84c';
-        floatBtn.style.border = '1.5px solid #03c75a';
+        btnEl.textContent = region.btnText;
+        btnEl.style.background = '#ffffff';
+        btnEl.style.color = '#02a84c';
+        btnEl.style.border = '1.5px solid #03c75a';
       }
-    }
+    });
     const prog = document.getElementById('villa-gongsi-progress');
     if (prog && (auto25Running || auto25Mode)) {
       const line = auto25ProgressLine();
@@ -913,16 +960,26 @@
     return out;
   }
 
-  async function runAuto25() {
-    if (auto25Running) { auto25Stop = true; updateAuto25UI(); return; }
+  async function runAuto25(regionKey) {
+    const key = REGION_SETS[regionKey] ? regionKey : 'seoul';
+    if (auto25Running && auto25Region === key) { auto25Stop = true; updateAuto25UI(); return; }
+    if (auto25Running) {
+      // 다른 지역으로 전환: 진행 중인 순회를 안전하게 멈춘 뒤 새로 시작
+      auto25Stop = true;
+      updateAuto25UI();
+      for (let i = 0; i < 100 && auto25Running; i++) await sleep(100);
+      if (auto25Running) { auto25Session++; auto25Running = false; }
+    }
 
+    const region = REGION_SETS[key];
     const mySession = ++auto25Session;
+    auto25Region = key;
     auto25Mode = true;
     auto25Running = true;
     auto25Stop = false;
     auto25Map.clear();
     auto25Hidden.clear();
-    auto25Progress = { idx: 0, name: '', total: SEOUL_GU.length, done: false, stopped: false };
+    auto25Progress = { idx: 0, name: '', total: region.units.length, done: false, stopped: false, progressLabel: region.progressLabel };
     auto25CurRatio = 0;
 
     if (gongsiRunning) {
@@ -938,9 +995,9 @@
 
     const filterBase = buildAuto25Filter();
 
-    for (let i = 0; i < SEOUL_GU.length; i++) {
+    for (let i = 0; i < region.units.length; i++) {
       if (auto25Stop || mySession !== auto25Session) break;
-      const gu = SEOUL_GU[i];
+      const gu = region.units[i];
       auto25Progress.idx = i + 1;
       auto25Progress.name = gu.name;
       auto25CurRatio = 0;
@@ -986,7 +1043,7 @@
     }
     if (mySession !== auto25Session) return;
 
-    const stoppedEarly = auto25Stop && auto25Progress.idx < SEOUL_GU.length;
+    const stoppedEarly = auto25Stop && auto25Progress.idx < region.units.length;
     auto25Running = false;
     auto25Stop = false;
     auto25Progress.done = true;
@@ -1340,7 +1397,7 @@
           <span id="villa-auto25-pct" class="vp-pct"></span>
         </div>
         <div class="vp-actions">
-          <button id="btn-stop-auto25" type="button" class="vp-btn vp-btn-stop" style="display:none" title="서울 25개구 자동 순회를 여기서 멈춥니다">■ 중지</button>
+          <button id="btn-stop-auto25" type="button" class="vp-btn vp-btn-stop" style="display:none" title="자동 순회를 여기서 멈춥니다">■ 중지</button>
           <button id="btn-gongsi-all" type="button" class="vp-btn vp-btn-primary" title="표의 모든 매물 공시가를 건당 0.4~0.8초 간격으로 차례로 조회합니다 (다시 누르면 중지)">공시가 순차조회</button>
           <button id="btn-minimize-panel" type="button" class="vp-btn vp-btn-secondary" title="창 숨기기">숨김</button>
         </div>
@@ -1440,29 +1497,46 @@
     syncReopenButton(displayRows.length);
   }
 
+  // 우하단 플로팅 버튼 영역 (지역 자동 3종 + 매물 수집)
+  const btnBar = document.createElement('div');
+  btnBar.id = 'custom-villa-buttons';
+  btnBar.style.cssText = `
+    position: fixed; bottom: 90px; right: 60px; z-index: 999999;
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    flex-wrap: wrap; max-width: calc(100vw - 24px);
+  `;
+  document.body.appendChild(btnBar);
+
+  // 지역 자동 순회 버튼 3종 (네이버 그린 아웃라인 · 실행 중인 버튼만 빨간 ■ 중지)
+  const AUTO25_BTN_TITLES = {
+    seoul: '서울 25개구를 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)',
+    incheon: '인천 11개 구·군을 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)',
+    gyeonggi: '경기 47개 시·군·구를 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 130% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)'
+  };
+  // 왼쪽부터 경기 · 인천 · 서울 순으로 배치 (오른쪽 끝은 기존처럼 매물 수집)
+  ['gyeonggi', 'incheon', 'seoul'].forEach((key) => {
+    const region = REGION_SETS[key];
+    const b = document.createElement('button');
+    b.id = region.btnId;
+    b.textContent = region.btnText;
+    b.title = AUTO25_BTN_TITLES[key];
+    b.style.cssText = `
+      background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
+      padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
+    `;
+    b.onclick = () => runAuto25(key);
+    btnBar.appendChild(b);
+  });
+
   const btn = document.createElement('button');
   btn.id = 'custom-villa-collector';
   btn.textContent = '매물 수집';
   btn.style.cssText = `
-    position: fixed; bottom: 90px; right: 60px; z-index: 999999;
     background: #03c75a; color: #ffffff; border: none; border-radius: 10px;
     padding: 10px 15px; font-weight: 700; font-size: 12.5px; cursor: pointer;
     box-shadow: 0 6px 18px rgba(3, 199, 90, 0.35);
   `;
   btn.onclick = () => autoScrollAndCollect(250);
-  document.body.appendChild(btn);
-
-  // 서울 25개구 자동 순회 버튼 (매물 수집 왼쪽 · 네이버 그린 아웃라인)
-  const btn25 = document.createElement('button');
-  btn25.id = 'custom-villa-collector-25';
-  btn25.textContent = '서울 25개구 자동';
-  btn25.title = '서울 25개구를 순서대로 돌며 매물을 한 표에 모읍니다 (공시가 비율 160% 초과 매물은 표에 넣지 않음 · 다시 누르면 중지)';
-  btn25.style.cssText = `
-    position: fixed; bottom: 90px; right: 150px; z-index: 999999;
-    background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
-    padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
-    box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
-  `;
-  btn25.onclick = () => runAuto25();
-  document.body.appendChild(btn25);
+  btnBar.appendChild(btn);
 })();
