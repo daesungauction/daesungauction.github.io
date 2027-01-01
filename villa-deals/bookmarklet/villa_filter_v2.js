@@ -91,6 +91,16 @@
   let gongsiStop = false;
   let gongsiProgress = { done: 0, total: 0 };
   const GONGSI_API = /(^|\.)fin\.land\.naver\.com$/.test(location.hostname) ? '' : 'https://fin.land.naver.com';
+  // 실거래 추정가(국토부 연립·다세대 매매 실거래 집계 JSON) — 패널 열릴 때 한 번만 받아 메모리 캐시
+  const RH_ESTIMATE_URL = 'https://daesungauction.github.io/villa-deals/data/rh_estimate.json';
+  const ARTICLE_URL_BASE = 'https://fin.land.naver.com/articles/';
+  let rhData = null;            // { months, updatedAt, data: { "구|동": { all, S, M, L, "S|N", ... } } }
+  let rhLoading = null;         // 진행 중 fetch Promise
+  let rhAttempted = false;      // 세션당 1회만 요청
+  let rhError = '';             // 실패 사유
+  let rhDongMap = null;         // 동 이름 → [구 이름] 역인덱스(단일 구 수집 행용)
+  const RH_AREA_LABEL = { S: '소형(30㎡ 미만)', M: '중형(30~50㎡)', L: '대형(50㎡ 이상)' };
+  const RH_AGE_LABEL = { N: '신축(2016년 이후)', Mid: '준신축(2006~2015년)', O: '구축(2005년 이전)' };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -447,6 +457,162 @@
     return `<div class="gs-amount">${escHtml(amount)}</div><div class="gs-ratio ${cls}" title="${escHtml(g.basis || '')}">${ratio}</div>`;
   }
 
+  // ── 실거래 추정가 ────────────────────────────────────────
+  function rhMonthsText(months) {
+    if (!Array.isArray(months) || !months.length) return '';
+    const a = String(months[0]), b = String(months[months.length - 1]);
+    if (a.length < 6 || b.length < 6) return '';
+    if (a.slice(0, 4) === b.slice(0, 4)) return `${a.slice(0, 4)}.${a.slice(4, 6)}~${b.slice(4, 6)}`;
+    return `${a.slice(0, 4)}.${a.slice(4, 6)}~${b.slice(0, 4)}.${b.slice(4, 6)}`;
+  }
+
+  function rhAreaBand(sqm) {
+    const a = Number(sqm) || 0;
+    if (!(a > 0)) return '';
+    if (a < 30) return 'S';
+    if (a < 50) return 'M';
+    return 'L';
+  }
+
+  function rhAgeBand(yearBuilt) {
+    const s = String(yearBuilt == null ? '' : yearBuilt).trim();
+    if (!/^\d{2}$/.test(s)) return '';
+    const yy = parseInt(s, 10);
+    const nowYY = new Date().getFullYear() % 100;
+    const year = yy <= nowYY ? 2000 + yy : 1900 + yy;
+    if (year >= 2016) return 'N';
+    if (year >= 2006) return 'Mid';
+    return 'O';
+  }
+
+  function rhDongIndex() {
+    if (rhDongMap) return rhDongMap;
+    rhDongMap = new Map();
+    if (rhData && rhData.data) {
+      Object.keys(rhData.data).forEach(k => {
+        const i = k.indexOf('|');
+        if (i < 0) return;
+        const gu = k.slice(0, i), dong = k.slice(i + 1);
+        if (!rhDongMap.has(dong)) rhDongMap.set(dong, []);
+        rhDongMap.get(dong).push(gu);
+      });
+    }
+    return rhDongMap;
+  }
+
+  // 행의 구 이름: 자동 순회 행은 guName 그대로, 단일 구 수집 행은 동 이름으로 구를 역추정
+  function rhGuForRow(r) {
+    if (r.guName) return r.guName;
+    const dong = r.dongShort || r.dong || '';
+    if (!dong || dong === '-') return null;
+    const cands = rhDongIndex().get(dong) || [];
+    if (cands.length === 1) return cands[0];
+    if (cands.length > 1) {
+      const pageText = (document.body && document.body.innerText) ? document.body.innerText : '';
+      const hit = cands.filter(gu => gu && pageText.indexOf(gu) >= 0);
+      if (hit.length === 1) return hit[0];
+    }
+    return null;
+  }
+
+  function rhEstimateFor(r) {
+    if (!rhData || !rhData.data) return null;
+    const gu = rhGuForRow(r);
+    const dong = r.dongShort || r.dong || '';
+    if (!gu || !dong || dong === '-') return null;
+    const rec = rhData.data[gu + '|' + dong];
+    if (!rec) return null;
+    const band = rhAreaBand(r.sqm);
+    const age = rhAgeBand(r.yearBuilt);
+    const tries = [];
+    if (band && age) tries.push({ key: band + '|' + age, kind: 'precise', band, age });
+    if (band) tries.push({ key: band, kind: 'area', band, age: '' });
+    tries.push({ key: 'all', kind: 'all', band: '', age: '' });
+    for (const t of tries) {
+      const b = rec[t.key];
+      if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu }, t);
+    }
+    return { insufficient: true, dong, gu };
+  }
+
+  function rhFormatEok(manwon) {
+    const v = Number(manwon) || 0;
+    if (v >= 10000) {
+      const eok = v / 10000;
+      const txt = (eok >= 10 ? (Math.round(eok * 10) / 10).toFixed(1) : eok.toFixed(2));
+      return txt.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') + '억';
+    }
+    return Math.round(v).toLocaleString() + '만';
+  }
+
+  function rhDiffInfo(priceManwon, estManwon) {
+    if (!(estManwon > 0)) return null;
+    const diff = (priceManwon - estManwon) / estManwon * 100;
+    const rounded = Math.round(diff * 10) / 10;
+    let text, cls;
+    if (rounded === 0) text = '0%';
+    else text = (rounded < 0 ? '-' : '+') + Math.abs(rounded).toFixed(1) + '%';
+    if (rounded <= -10) cls = 'rh-diff-low';             // 저평가 (초록)
+    else if (rounded < 0) cls = 'rh-diff-lowmild';        // 약저평가 (파랑)
+    else if (rounded <= 10) cls = 'rh-diff-highmild';     // 약고평가 (회색)
+    else cls = 'rh-diff-high';                            // 고평가 (빨강)
+    return { diff: rounded, text, cls };
+  }
+
+  function rhHeaderTitle() {
+    const monthsTxt = rhData ? rhMonthsText(rhData.months) : '';
+    return '국토부 연립·다세대 매매 실거래가(중개거래만 · 해제 뺌) 최근 12개월 중간값 기준 추정가 · 호가 ÷ 추정가'
+      + (monthsTxt ? ` (${monthsTxt})` : '');
+  }
+
+  function rhCellHtml(r) {
+    if (!rhData) {
+      if (rhError) return `<span class="rh-none" title="${escHtml('실거래 통계를 불러오지 못했습니다 · ' + rhError)}">-</span>`;
+      return `<span class="rh-wait">불러오는 중…</span>`;
+    }
+    const e = rhEstimateFor(r);
+    if (!e || e.insufficient) {
+      return `<span class="rh-none" title="실거래 표본 부족">-</span>`;
+    }
+    const b = e.bucket;
+    const pyeong = (Number(r.sqm) > 0) ? (Number(r.sqm) / 3.305785) : (Number(r.pyeong) || 0);
+    const est = Math.round(b.med * pyeong);
+    const d = rhDiffInfo(r.priceManwon, est);
+    if (!d) return `<span class="rh-none" title="실거래 표본 부족">-</span>`;
+    const monthsTxt = rhMonthsText(rhData.months);
+    const what = e.kind === 'precise'
+      ? `${RH_AREA_LABEL[e.band]}·${RH_AGE_LABEL[e.age]}`
+      : (e.kind === 'area' ? RH_AREA_LABEL[e.band] : '동네 전체');
+    const tip = `${e.dong} · ${what} 실거래 ${b.n}건 중간값 기준 · 평당 ${Math.round(b.med).toLocaleString()}만${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}`;
+    return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">${escHtml(rhFormatEok(est))}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
+  }
+
+  function refreshRhCells() {
+    lastRows.forEach((r, idx) => {
+      const tr = rowElByIndex(idx);
+      if (!tr) return;
+      const td = tr.querySelector('td.c-rh');
+      if (td) td.innerHTML = rhCellHtml(r);
+    });
+  }
+
+  // 패널이 열릴 때 한 번만 실거래 통계 JSON을 받아 메모리에 캐시
+  function ensureRhData() {
+    if (rhData || rhAttempted) return rhLoading;
+    rhAttempted = true;
+    rhLoading = fetch(RH_ESTIMATE_URL)
+      .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .then(j => {
+        if (!j || !j.data) throw new Error('형식 오류');
+        rhData = j;
+        rhDongMap = null;
+        rhError = '';
+      })
+      .catch(e => { rhError = (e && e.message) ? e.message : '불러오기 실패'; })
+      .then(() => { rhLoading = null; refreshRhCells(); });
+    return rhLoading;
+  }
+
   function apiUrl(path) {
     return GONGSI_API + path;
   }
@@ -541,12 +707,35 @@
     return out;
   }
 
+  // 매물 설명 문구에서 지하·반지하·지층 긍정 단서를 찾는다 ('반지하 아님·반지하X·지하 아님·반지하 빼고' 같은 부정 표현은 먼저 지운다)
+  function hasUndergroundCue(text) {
+    let t = String(text == null ? '' : text);
+    if (!t) return false;
+    const NEG = '\\s*(?:은|는|이|가|도)?\\s*(?:아님|아닙니다|아니|아니라|아니다|아닌|없음|없다|제외|빼고|x|X|×)';
+    t = t.replace(new RegExp('(?:반\\s*지\\s*하|공부\\s*반\\s*지|지\\s*하\\s*층|지\\s*층|지\\s*하)' + NEG, 'g'), ' ');
+    if (/반\s*지\s*하/.test(t)) return true;
+    if (/공부\s*반\s*지/.test(t)) return true;
+    if (/지\s*하\s*층/.test(t)) return true;
+    if (/지\s*층/.test(t)) return true;
+    // '지하' 단독: 지하철·지하주차장·지하도·지하상가·지하수 등은 뺀다
+    if (/지\s*하(?!\s*(?:철|주차|도로|도|상가|차|수|보관|금융|매장|층))/.test(t)) return true;
+    if (/(?:^|[^가-힣A-Za-z])B\s*1\s*(?:층|\/|호)/i.test(t)) return true;
+    if (/사실상\s*(?:1\s*층|일\s*층|지상)/.test(t)) return true;
+    if (/실\s*1\s*층/.test(t)) return true;
+    return false;
+  }
+
   // 건물의 호별 공시가 목록에서 이 매물의 호(또는 후보 범위)를 찾는다
   function matchGongsiFromHo(hos, row) {
     if (!hos || !hos.length) return null;
     const sqm = Number(row.sqm) || 0;
     const spec = parseFloorSpec(row.floor);
     const parsed = hos.map(h => ({ h, p: parseHoName(h.hoName) }));
+    // 매물 설명(row.text + 이미 받아 둔 상세 중개사 설명)에 반지하·지층 단서가 있고 층 표기가 모호하거나 지상 1층이면
+    // 지하 호실을 먼저 후보로 본다 (예: '저/4층' + '환한반지하' → 지층1·지층2)
+    const cachedDesc = (typeof detailDescCache !== 'undefined' && row.articleNo) ? (detailDescCache.get(row.articleNo) || '') : '';
+    const underCue = hasUndergroundCue(`${row.text || ''} ${cachedDesc}`);
+    const cueEligibleFloor = spec.kind === 'unknown' || spec.kind === 'band' || (spec.kind === 'ground' && spec.num === 1);
 
     // 전용면적 일치 후보: 소수 둘째자리까지 같은 호 우선, 없으면 ±1.2㎡ 안에서 최근접
     function areaMatch(list) {
@@ -583,8 +772,21 @@
     let areaMatched = false;
     let floorMatched = false;
     let floorLabel = '';
+    let cueMatched = false;
 
-    if (spec.kind === 'under' || spec.kind === 'ground') {
+    if (underCue && cueEligibleFloor) {
+      const underHos = parsed.filter(x => x.p.under).map(x => x.h);
+      const underArea = areaMatch(underHos);
+      if (underArea.length) {
+        cands = underArea;
+        areaMatched = true;
+        floorMatched = true;
+        cueMatched = true;
+        floorLabel = '지하';
+      }
+    }
+
+    if (!cands.length && (spec.kind === 'under' || spec.kind === 'ground')) {
       floorLabel = spec.kind === 'under'
         ? (spec.num != null ? `지하${spec.num}층` : '지하')
         : `${spec.num}층`;
@@ -599,7 +801,7 @@
         areaMatched = cands.length > 0;
         floorLabel = '';
       }
-    } else {
+    } else if (!cands.length) {
       cands = areaMatch(hos);
       areaMatched = cands.length > 0;
       // 저/중/고 + 총층수: 같은 면적 후보가 2개 이상일 때만 층대로 추가 좁히기(좁힌 후보가 없으면 원래 후보 유지)
@@ -611,14 +813,19 @@
         else if (spec.band === 'high') { from = Math.max(1, spec.total - third + 1); to = spec.total; }
         else { from = Math.max(2, third); to = Math.min(spec.total - 1, spec.total - third + 1); }
         if (from <= to) {
+          // '저/N층' 은 지하(지층·반지하) 호실도 후보에 포함한다 — 네이버에 '저층'으로 올라온 매물은 반지하인 경우가 흔해
+          // 지상층만으로 계산하면 공시가를 과다 산정한다 (지층·1~⌈N/3⌉층 / 중·고층대는 기존처럼 지상층만)
           const narrowed = cands.filter(h => {
             const p = parseHoName(h.hoName);
+            if (spec.band === 'low' && p.under) return true;
             return !p.under && p.floor != null && p.floor >= from && p.floor <= to;
           });
           if (narrowed.length) {
             cands = narrowed;
             floorMatched = true;
-            floorLabel = (spec.band === 'low' ? '저층대' : (spec.band === 'high' ? '고층대' : '중층대')) + ` ${from}~${to}층`;
+            floorLabel = spec.band === 'low'
+              ? `저층대 지층·1~${to}층`
+              : (spec.band === 'high' ? '고층대' : '중층대') + ` ${from}~${to}층`;
           }
         }
       }
@@ -635,9 +842,11 @@
     const baseTxt = rawDate ? rawDate.replace(/-/g, '.') : '2026.1.1';
 
     if (prices.length === 1) {
-      const how = (floorMatched && floorLabel)
-        ? `층(${floorLabel})·전용면적 일치`
-        : (cands.length === 1 ? '전용면적 일치' : '동일 면적 호 공시가 동일');
+      const how = cueMatched
+        ? '매물설명 반지하 단서 → 지하 호실·전용면적 일치'
+        : ((floorMatched && floorLabel)
+            ? `층(${floorLabel})·전용면적 일치`
+            : (cands.length === 1 ? '전용면적 일치' : '동일 면적 호 공시가 동일'));
       return {
         price: prices[0], min: prices[0], max: prices[0], exact: true, prefix: '',
         hoNames: names,
@@ -646,7 +855,7 @@
     }
     const min = prices[0];
     const max = prices[prices.length - 1];
-    const why = floorMatched ? '같은 층·면적 후보 여럿' : (areaMatched ? '층 미표기 등' : '전용면적 일치하는 호 없음');
+    const why = cueMatched ? '지하 호실 후보 여럿' : (floorMatched ? '같은 층·면적 후보 여럿' : (areaMatched ? '층 미표기 등' : '전용면적 일치하는 호 없음'));
     return {
       price: max, min, max, exact: false, prefix: '~',
       hoNames: names,
@@ -678,7 +887,10 @@
       if (!tr) return;
       const v = getVirtualInfo(r);
       tr.classList.toggle('v1f', !!v.isVirtual1F);
-      if (v.isVirtual1F && v.cues.length) tr.title = v.cues.join(', ');
+      const tipBits = [];
+      if (v.isVirtual1F && v.cues.length) tipBits.push(v.cues.join(', '));
+      if (r.articleNo) tipBits.push('클릭하면 새 탭에서 매물 상세가 열립니다');
+      if (tipBits.length) tr.title = tipBits.join(' · ');
       else tr.removeAttribute('title');
       const td = tr.querySelector('td.c-floor');
       if (td) td.innerHTML = formatFloorCell(r);
@@ -712,6 +924,8 @@
 
     let result;
     try {
+      // 상세 페이지의 중개사 설명(전체 텍스트)을 먼저 확보 — 반지하 단서 매칭·실1층/공부반지 뱃지에 함께 사용
+      await loadDetailDescription(articleNo);
       const tax = await fetchJsonApi(`/front-api/v1/article/tax?articleNumber=${articleNo}`);
       const info = (tax && tax.result && tax.result.articleInfo) || {};
       const complexNumber = info.complexNumber;
@@ -732,9 +946,6 @@
     // 자동 순회 모드: 공시가 결과가 나온 즉시 130% 초과면 표에서 조용히 제거(깜빡임 없이)
     if (auto25Mode) applyAuto25Filter(row);
     refreshGongsiCells(articleNo);
-
-    // 상세 페이지의 중개사 설명(전체 텍스트)으로 실1층/공부반지 태그 갱신
-    await loadDetailDescription(articleNo);
 
     // 과다 요청 방지: 건당 0.4~0.8초 간격
     await sleep(400 + Math.random() * 400);
@@ -1201,13 +1412,14 @@
 #custom-villa-panel .vp-picked { margin-top:8px; min-height:15px; color:#666d75; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel .vp-progress { margin-top:4px; color:#02a84c; font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 0 18px; background:#ffffff; }
-#custom-villa-panel table.vp-table { width:100%; min-width:490px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+#custom-villa-panel table.vp-table { width:100%; min-width:590px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
 #custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#f8f9fa; color:#666d75; font-size:12px; font-weight:700; padding:9px 5px; white-space:nowrap; border-bottom:1px solid #e5e8eb; }
 #custom-villa-panel tbody td { padding:8px 5px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#333d4b; border-bottom:1px solid #f0f2f5; }
 #custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; padding-left:10px; }
 #custom-villa-panel th.c-num, #custom-villa-panel td.c-num { text-align:right; }
 #custom-villa-panel th.c-floor-h, #custom-villa-panel td.c-floor { text-align:left; }
 #custom-villa-panel th.c-gongsi-h, #custom-villa-panel td.c-gongsi { text-align:right; }
+#custom-villa-panel th.c-rh-h, #custom-villa-panel td.c-rh { text-align:right; }
 #custom-villa-panel th:last-child, #custom-villa-panel td:last-child { padding-right:10px; }
 #custom-villa-panel td.c-dong { color:#222222; font-weight:600; }
 #custom-villa-panel td.c-pp { color:#0284c7; font-weight:800; }
@@ -1236,6 +1448,15 @@
 #custom-villa-panel .gs-ratio-high { background:#fee2e2; color:#dc2626; border:1px solid #fecaca; }
 #custom-villa-panel .gs-wait { color:#0284c7; font-size:12px; font-weight:600; }
 #custom-villa-panel .gs-none { color:#8b95a1; font-size:12px; }
+#custom-villa-panel .rh-cell { display:inline-block; vertical-align:middle; }
+#custom-villa-panel .rh-amount { color:#111111; font-weight:700; font-size:12px; line-height:1.3; }
+#custom-villa-panel .rh-diff { display:inline-block; margin-top:2px; padding:1px 6px; border-radius:999px; font-size:11.5px; font-weight:700; line-height:1.35; }
+#custom-villa-panel .rh-diff-low { background:#e8f9ef; color:#0f8f4d; border:1px solid #bfead1; }
+#custom-villa-panel .rh-diff-lowmild { background:#e8f3fd; color:#1d6fd6; border:1px solid #c3ddf8; }
+#custom-villa-panel .rh-diff-highmild { background:#f2f4f6; color:#6b7684; border:1px solid #e5e8eb; }
+#custom-villa-panel .rh-diff-high { background:#fee2e2; color:#dc2626; border:1px solid #fecaca; }
+#custom-villa-panel .rh-wait { color:#0284c7; font-size:12px; font-weight:600; }
+#custom-villa-panel .rh-none { color:#8b95a1; font-size:12px; }
 #custom-villa-panel #villa-panel-resize-handle { position:absolute; right:4px; bottom:4px; width:14px; height:14px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:flex-end; color:#b0b8c1; font-size:11px; line-height:1; }
 `;
     document.head.appendChild(st);
@@ -1415,7 +1636,7 @@
         const rect = panel.getBoundingClientRect();
         const maxW = Math.min(window.innerWidth * 0.92, window.innerWidth - rect.left - 8);
         const maxH = Math.min(window.innerHeight * 0.92, window.innerHeight - rect.top - 8);
-        const nextW = Math.min(Math.max(440, maxW), Math.max(440, startW + (e.clientX - startX)));
+        const nextW = Math.min(Math.max(520, maxW), Math.max(520, startW + (e.clientX - startX)));
         const nextH = Math.min(Math.max(260, maxH), Math.max(260, startH + (e.clientY - startY)));
         panel.style.width = `${nextW}px`;
         panel.style.height = `${nextH}px`;
@@ -1457,8 +1678,8 @@
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 540px; max-width: 96vw; height: 72vh;
-        min-width: 440px; min-height: 260px;
+        position: fixed; top: 56px; right: 48px; width: 620px; max-width: 96vw; height: 72vh;
+        min-width: 520px; min-height: 260px;
         background: #ffffff; color: #222222; border: 1px solid #e5e8eb;
         border-radius: 12px; z-index: 999999;
         font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
@@ -1484,8 +1705,11 @@
 
       const v = getVirtualInfo(r);
       const rowCls = ['villa-row', (i % 2 === 1 ? 'alt' : ''), (v.isVirtual1F ? 'v1f' : '')].filter(Boolean).join(' ');
-      const titleAttr = v.isVirtual1F && v.cues.length
-        ? ` title="${escHtml(v.cues.join(', '))}"`
+      const tipBits = [];
+      if (v.isVirtual1F && v.cues.length) tipBits.push(v.cues.join(', '));
+      if (r.articleNo) tipBits.push('클릭하면 새 탭에서 매물 상세가 열립니다');
+      const titleAttr = tipBits.length
+        ? ` title="${escHtml(tipBits.join(' · '))}"`
         : '';
 
       return `
@@ -1496,6 +1720,7 @@
           <td class="c-num c-pp">${r.perPyeong.toLocaleString()}</td>
           <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
           <td class="c-gongsi">${gongsiCellHtml(r)}</td>
+          <td class="c-rh">${rhCellHtml(r)}</td>
           <td class="c-floor">${formatFloorCell(r)}</td>
           <td class="c-num c-year">${escHtml(r.yearBuilt)}</td>
           <td class="c-num c-room">${escHtml(r.roomsBath)}</td>
@@ -1541,14 +1766,15 @@
         <div id="villa-table-wrap">
           <table class="vp-table">
             <colgroup>
-              <col style="width:14.5%">
+              <col style="width:12%">
+              <col style="width:9.5%">
+              <col style="width:11%">
               <col style="width:11.5%">
-              <col style="width:13.5%">
-              <col style="width:14%">
-              <col style="width:18%">
-              <col style="width:13%">
+              <col style="width:15%">
+              <col style="width:15%">
+              <col style="width:11%">
               <col style="width:7%">
-              <col style="width:8.5%">
+              <col style="width:8%">
             </colgroup>
             <thead>
               <tr>
@@ -1557,6 +1783,7 @@
                 <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">평당가 ${ascSort ? '▲' : '▼'}</th>
                 <th class="c-num">가격</th>
                 <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가">공시가 · 비율</th>
+                <th class="c-rh-h" title="${escHtml(rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
                 <th class="c-num">연식</th>
                 <th class="c-num">방/욕</th>
@@ -1593,6 +1820,8 @@
           return;
         }
         focusListing(row);
+        // 표 행 클릭 → 해당 매물 상세 페이지를 새 탭으로 바로 연다 (자동 순회로 모은 el:null 행 포함)
+        if (row.articleNo) window.open(ARTICLE_URL_BASE + row.articleNo, '_blank', 'noopener');
       };
     });
 
@@ -1608,6 +1837,7 @@
       renderPanel(cachedRawRows);
     };
 
+    ensureRhData();
     updateGongsiButtons();
     syncReopenButton(displayRows.length);
   }
