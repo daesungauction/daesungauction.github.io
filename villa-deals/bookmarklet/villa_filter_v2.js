@@ -551,11 +551,13 @@
     if (btn) {
       if (gongsiRunning) {
         btn.textContent = gongsiStop ? '중지 중…' : `■ 중지 (${gongsiProgress.done}/${gongsiProgress.total})`;
-        btn.style.background = '#b91c1c';
+        btn.style.background = '';
+        btn.className = 'vp-btn vp-btn-stop';
       } else {
         const allSettled = total > 0 && lastRows.filter(r => r.articleNo).every(r => gongsiSettled(r.articleNo));
         btn.textContent = allSettled ? '공시가 다시 조회' : '공시가 순차조회';
-        btn.style.background = allSettled ? '#334155' : '#0f766e';
+        btn.style.background = '';
+        btn.className = allSettled ? 'vp-btn vp-btn-secondary' : 'vp-btn vp-btn-primary';
       }
     }
     if (prog) {
@@ -611,59 +613,70 @@
     const st = document.createElement('style');
     st.id = 'villa-panel-style';
     st.textContent = `
-#custom-villa-panel { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#custom-villa-panel { font-size: 12.5px; font-variant-numeric: tabular-nums; color:#222222; }
 #custom-villa-panel * { box-sizing: border-box; }
-#custom-villa-panel .vp-handle { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:11px 14px; background:#1e293b; border-bottom:1px solid #334155; cursor:move; flex-shrink:0; }
+#custom-villa-panel .vp-handle { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 14px; background:#ffffff; border-bottom:1px solid #e5e8eb; cursor:move; flex-shrink:0; }
 #custom-villa-panel .vp-title { display:flex; align-items:center; gap:8px; min-width:0; }
-#custom-villa-panel .vp-dots { color:#64748b; font-size:13px; }
-#custom-villa-panel .vp-title strong { font-size:13.5px; color:#f8fafc; white-space:nowrap; }
-#custom-villa-panel .vp-count { background:#0f172a; color:#38bdf8; border:1px solid #334155; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600; white-space:nowrap; }
+#custom-villa-panel .vp-dots { color:#03c75a; font-size:13px; }
+#custom-villa-panel .vp-title strong { font-size:14px; color:#222222; font-weight:800; white-space:nowrap; letter-spacing:-0.2px; }
+#custom-villa-panel .vp-count { background:#e8f9ef; color:#02a84c; border:1px solid #c5ecd6; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:700; white-space:nowrap; }
 #custom-villa-panel .vp-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
-#custom-villa-panel .vp-btn { background:#334155; color:#e2e8f0; border:none; border-radius:6px; padding:5px 10px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }
-#custom-villa-panel .vp-btn:hover { filter:brightness(1.15); }
-#custom-villa-panel .vp-stats { padding:10px 14px 8px; background:#0f172a; border-bottom:1px solid #1e293b; flex-shrink:0; }
-#custom-villa-panel .vp-stat-row { display:grid; grid-template-columns:repeat(3, 1fr); gap:7px; }
-#custom-villa-panel .vp-stat { background:#1e293b; border:1px solid #334155; border-radius:8px; padding:7px 6px; text-align:center; transition:border-color 0.12s ease; }
+#custom-villa-panel .vp-btn { background:#ffffff; color:#4e5968; border:1px solid #e5e8eb; border-radius:8px; padding:6px 11px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; transition:background-color 0.12s ease, border-color 0.12s ease; }
+#custom-villa-panel .vp-btn:hover { background:#f2f4f6; }
+#custom-villa-panel .vp-btn-primary { background:#03c75a; color:#ffffff; border-color:#03c75a; }
+#custom-villa-panel .vp-btn-primary:hover { background:#02a84c; border-color:#02a84c; }
+#custom-villa-panel .vp-btn-secondary { background:#f2f4f6; color:#4e5968; border-color:#e5e8eb; }
+#custom-villa-panel .vp-btn-secondary:hover { background:#e5e8eb; }
+#custom-villa-panel .vp-btn-stop { background:#dc2626; color:#ffffff; border-color:#dc2626; }
+#custom-villa-panel .vp-btn-stop:hover { background:#b91c1c; border-color:#b91c1c; }
+#custom-villa-panel .vp-stats { padding:12px 14px 10px; background:#ffffff; border-bottom:1px solid #e5e8eb; flex-shrink:0; }
+#custom-villa-panel .vp-stat-row { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+#custom-villa-panel .vp-stat { background:#f8f9fa; border:1px solid #e5e8eb; border-radius:10px; padding:9px 6px 8px; text-align:center; transition:border-color 0.12s ease, background-color 0.12s ease; }
 #custom-villa-panel #card-min-pp { cursor:pointer; }
-#custom-villa-panel #card-min-pp:hover { border-color:#38bdf8; }
+#custom-villa-panel #card-min-pp:hover { border-color:#0284c7; background:#f0f8fd; }
 #custom-villa-panel #card-max-pp { cursor:pointer; }
-#custom-villa-panel #card-max-pp:hover { border-color:#f59e0b; }
-#custom-villa-panel .vp-stat-k { color:#94a3b8; font-size:11.5px; margin-bottom:2px; }
-#custom-villa-panel .vp-stat-v { font-weight:700; font-size:12.5px; }
-#custom-villa-panel .vp-picked { margin-top:6px; min-height:15px; color:#cbd5e1; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#custom-villa-panel .vp-progress { margin-top:4px; color:#5eead4; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 6px 18px; }
+#custom-villa-panel #card-max-pp:hover { border-color:#c2410c; background:#fff7ed; }
+#custom-villa-panel .vp-stat-k { color:#8b95a1; font-size:11.5px; font-weight:500; margin-bottom:3px; }
+#custom-villa-panel .vp-stat-v { font-weight:800; font-size:15px; letter-spacing:-0.3px; }
+#custom-villa-panel .vp-picked { margin-top:8px; min-height:15px; color:#666d75; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#custom-villa-panel .vp-progress { margin-top:4px; color:#02a84c; font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 0 18px; background:#ffffff; }
 #custom-villa-panel table.vp-table { width:100%; min-width:520px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
-#custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#1e293b; color:#a8b6c9; font-size:12px; font-weight:700; padding:9px 6px; white-space:nowrap; border-bottom:1px solid #475569; }
-#custom-villa-panel tbody td { padding:9px 6px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#cbd5e1; border-bottom:1px solid rgba(51,65,85,0.45); }
-#custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; }
+#custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#f8f9fa; color:#666d75; font-size:12px; font-weight:700; padding:10px 6px; white-space:nowrap; border-bottom:1px solid #e5e8eb; }
+#custom-villa-panel tbody td { padding:11px 6px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#333d4b; border-bottom:1px solid #f0f2f5; }
+#custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; padding-left:14px; }
 #custom-villa-panel th.c-num, #custom-villa-panel td.c-num { text-align:right; }
 #custom-villa-panel th.c-floor-h, #custom-villa-panel td.c-floor { text-align:left; }
 #custom-villa-panel th.c-gongsi-h, #custom-villa-panel td.c-gongsi { text-align:right; }
-#custom-villa-panel td.c-dong { color:#cbd5e1; font-weight:500; }
-#custom-villa-panel td.c-pp { color:#38bdf8; font-weight:700; }
-#custom-villa-panel td.c-price { color:#f8fafc; font-weight:600; }
-#custom-villa-panel tr.villa-group td { background:#1e293b; border-top:1px solid #475569; border-bottom:1px solid #334155; padding:7px 8px; text-align:left; }
-#custom-villa-panel .vg-dong { color:#f1f5f9; font-weight:700; font-size:12px; }
-#custom-villa-panel .vg-avg { color:#94a3b8; font-weight:400; margin-left:6px; font-size:12px; }
-#custom-villa-panel tr.villa-row { background:rgba(15,23,42,0); cursor:pointer; }
-#custom-villa-panel tr.villa-row.alt { background:rgba(148,163,184,0.07); }
-#custom-villa-panel tr.villa-row.v1f { background:rgba(251,191,36,0.10); }
-#custom-villa-panel tr.villa-row.alt.v1f { background:rgba(251,191,36,0.14); }
-#custom-villa-panel tr.villa-row:hover { background:rgba(56,189,248,0.18) !important; }
-#custom-villa-panel tr.villa-row.selected { background:rgba(56,189,248,0.26) !important; outline:1px solid #38bdf8; box-shadow:inset 3px 0 0 #38bdf8; }
-#custom-villa-panel .v1f-badge { display:inline-block; margin-top:2px; padding:1px 5px; border-radius:5px; background:rgba(251,191,36,0.18); border:1px solid rgba(251,191,36,0.6); color:#fbbf24; font-size:12px; font-weight:700; line-height:1.35; }
-#custom-villa-panel .gs-btn { background:#1d4ed8; color:#ffffff; border:none; border-radius:5px; padding:3px 9px; font-size:12px; font-weight:600; cursor:pointer; }
-#custom-villa-panel .gs-btn:hover { background:#2563eb; }
-#custom-villa-panel .gs-btn-err { background:#7f1d1d; }
-#custom-villa-panel .gs-amount { color:#f8fafc; font-weight:700; font-size:12px; line-height:1.3; }
-#custom-villa-panel .gs-ratio { display:inline-block; margin-top:2px; padding:1px 6px; border-radius:999px; font-size:12px; font-weight:700; line-height:1.35; }
-#custom-villa-panel .gs-ratio-low { background:rgba(52,211,153,0.18); color:#34d399; border:1px solid rgba(52,211,153,0.55); }
-#custom-villa-panel .gs-ratio-mid { background:rgba(251,191,36,0.16); color:#fbbf24; border:1px solid rgba(251,191,36,0.55); }
-#custom-villa-panel .gs-ratio-high { background:rgba(251,113,133,0.14); color:#fb7185; border:1px solid rgba(251,113,133,0.5); }
-#custom-villa-panel .gs-wait { color:#5eead4; font-size:12px; }
-#custom-villa-panel .gs-none { color:#94a3b8; font-size:12px; }
-#custom-villa-panel #villa-panel-resize-handle { position:absolute; right:4px; bottom:4px; width:14px; height:14px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:flex-end; color:#64748b; font-size:11px; line-height:1; }
+#custom-villa-panel th:last-child, #custom-villa-panel td:last-child { padding-right:14px; }
+#custom-villa-panel td.c-dong { color:#222222; font-weight:600; }
+#custom-villa-panel td.c-pp { color:#0284c7; font-weight:800; }
+#custom-villa-panel td.c-price { color:#111111; font-weight:700; }
+#custom-villa-panel tr.villa-group td { background:#f5f7f8; border-top:1px solid #e5e8eb; border-bottom:1px solid #e5e8eb; padding:8px 14px; text-align:left; }
+#custom-villa-panel tr.villa-group:first-child td { border-top:none; }
+#custom-villa-panel .vg-dong { color:#222222; font-weight:800; font-size:12.5px; }
+#custom-villa-panel .vg-dong::before { content:''; display:inline-block; width:3px; height:11px; margin-right:6px; border-radius:2px; background:#03c75a; vertical-align:-1px; }
+#custom-villa-panel .vg-avg { color:#666d75; font-weight:500; margin-left:6px; font-size:12px; }
+#custom-villa-panel tr.villa-row { background:#ffffff; cursor:pointer; }
+#custom-villa-panel tr.villa-row.alt { background:#fafbfc; }
+#custom-villa-panel tr.villa-row.v1f { background:#fffdf5; }
+#custom-villa-panel tr.villa-row.alt.v1f { background:#fffcf0; }
+#custom-villa-panel tr.villa-row:hover { background:#f2f6f4 !important; }
+#custom-villa-panel tr.villa-row.selected { background:#eefbf3 !important; box-shadow:inset 3px 0 0 #03c75a; }
+#custom-villa-panel tr.villa-row.selected td { border-bottom-color:#d7f2e2; }
+#custom-villa-panel .v1f-badge { display:inline-block; margin-top:2px; padding:1px 5px; border-radius:5px; background:#fef3c7; border:1px solid #fde68a; color:#92400e; font-size:11.5px; font-weight:700; line-height:1.35; }
+#custom-villa-panel .gs-btn { background:#03c75a; color:#ffffff; border:none; border-radius:6px; padding:3px 10px; font-size:12px; font-weight:700; cursor:pointer; }
+#custom-villa-panel .gs-btn:hover { background:#02a84c; }
+#custom-villa-panel .gs-btn-err { background:#dc2626; }
+#custom-villa-panel .gs-btn-err:hover { background:#b91c1c; }
+#custom-villa-panel .gs-amount { color:#111111; font-weight:700; font-size:12px; line-height:1.3; }
+#custom-villa-panel .gs-ratio { display:inline-block; margin-top:2px; padding:1px 6px; border-radius:999px; font-size:11.5px; font-weight:700; line-height:1.35; }
+#custom-villa-panel .gs-ratio-low { background:#e8f9ef; color:#0f8f4d; border:1px solid #bfead1; }
+#custom-villa-panel .gs-ratio-mid { background:#fef3c7; color:#b45309; border:1px solid #fde68a; }
+#custom-villa-panel .gs-ratio-high { background:#fee2e2; color:#dc2626; border:1px solid #fecaca; }
+#custom-villa-panel .gs-wait { color:#0284c7; font-size:12px; font-weight:600; }
+#custom-villa-panel .gs-none { color:#8b95a1; font-size:12px; }
+#custom-villa-panel #villa-panel-resize-handle { position:absolute; right:4px; bottom:4px; width:14px; height:14px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:flex-end; color:#b0b8c1; font-size:11px; line-height:1; }
 `;
     document.head.appendChild(st);
   }
@@ -699,8 +712,8 @@
 
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       target.setAttribute('data-villa-focused', '1');
-      target.style.outline = '2px solid #38bdf8';
-      target.style.backgroundColor = 'rgba(56, 189, 248, 0.1)';
+      target.style.outline = '2px solid #03c75a';
+      target.style.backgroundColor = 'rgba(3, 199, 90, 0.10)';
     }
 
     focusRowInTable(row);
@@ -714,7 +727,7 @@
     const gongsiNote = g && g.status === 'done'
       ? ` · 공시가 ${g.prefix || ''}${formatGongsiManwon(g.price)} (${ratioTextOf(row.priceManwon, g.price)})`
       : '';
-    pickedInfo = `${prefix}${row.dong} · ${row.pyeong.toFixed(1)}평 · @${row.perPyeong.toLocaleString()} · ${formatManwon(row.priceManwon)}${gongsiNote} · ${row.floor} · ${row.yearBuilt} · ${row.roomsBath}${cueNote}`;
+    pickedInfo = `${prefix}${row.dong} · ${row.pyeong.toFixed(1)}평 · ${row.perPyeong.toLocaleString()} · ${formatManwon(row.priceManwon)}${gongsiNote} · ${row.floor} · ${row.yearBuilt} · ${row.roomsBath}${cueNote}`;
     const infoEl = document.getElementById('villa-picked-info');
     if (infoEl) infoEl.textContent = pickedInfo;
   }
@@ -769,9 +782,9 @@
       reopenBtn.title = '수집된 매물 창 다시 열기';
       reopenBtn.style.cssText = `
         position: fixed; bottom: 136px; right: 60px; z-index: 999999;
-        background: #0f172a; color: #38bdf8; border: 1px solid #38bdf8;
+        background: #03c75a; color: #ffffff; border: none;
         border-radius: 10px; padding: 9px 14px; font-weight: 700; font-size: 12px;
-        cursor: pointer; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+        cursor: pointer; box-shadow: 0 6px 18px rgba(3, 199, 90, 0.35);
       `;
       reopenBtn.onclick = () => setMinimized(false);
       document.body.appendChild(reopenBtn);
@@ -885,10 +898,10 @@
       panel.style.cssText = `
         position: fixed; top: 56px; right: 48px; width: 640px; max-width: 96vw; height: 72vh;
         min-width: 480px; min-height: 260px;
-        background: rgba(15, 23, 42, 0.97); color: #f8fafc; border: 1px solid #334155;
+        background: #ffffff; color: #222222; border: 1px solid #e5e8eb;
         border-radius: 12px; z-index: 999999;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
-        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55); overflow: hidden;
+        font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14); overflow: hidden;
         display: ${isMinimized ? 'none' : 'flex'}; flex-direction: column;
       `;
       document.body.appendChild(panel);
@@ -903,7 +916,7 @@
       const groupHeaderHtml = isNewGroup ? `
         <tr class="villa-group">
           <td colspan="8">
-            <span class="vg-dong">${escHtml(r.dong)}</span><span class="vg-avg">평균 @${r.groupAvgPerPyeong.toLocaleString()}</span>
+            <span class="vg-dong">${escHtml(r.dong)}</span><span class="vg-avg">평균 ${r.groupAvgPerPyeong.toLocaleString()}</span>
           </td>
         </tr>
       ` : '';
@@ -919,7 +932,7 @@
         <tr class="${rowCls}" data-idx="${i}"${titleAttr}>
           <td class="c-dong">${escHtml(r.dong)}</td>
           <td class="c-num">${r.pyeong.toFixed(1)}평</td>
-          <td class="c-num c-pp">@${r.perPyeong.toLocaleString()}</td>
+          <td class="c-num c-pp">${r.perPyeong.toLocaleString()}</td>
           <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
           <td class="c-gongsi">${gongsiCellHtml(r)}</td>
           <td class="c-floor">${formatFloorCell(r)}</td>
@@ -937,8 +950,8 @@
           <span class="vp-count">${displayRows.length}건</span>
         </div>
         <div class="vp-actions">
-          <button id="btn-gongsi-all" type="button" class="vp-btn" title="표의 모든 매물 공시가를 건당 0.4~0.8초 간격으로 차례로 조회합니다 (다시 누르면 중지)">공시가 순차조회</button>
-          <button id="btn-minimize-panel" type="button" class="vp-btn" title="창 숨기기">숨김</button>
+          <button id="btn-gongsi-all" type="button" class="vp-btn vp-btn-primary" title="표의 모든 매물 공시가를 건당 0.4~0.8초 간격으로 차례로 조회합니다 (다시 누르면 중지)">공시가 순차조회</button>
+          <button id="btn-minimize-panel" type="button" class="vp-btn vp-btn-secondary" title="창 숨기기">숨김</button>
         </div>
       </div>
 
@@ -947,15 +960,15 @@
           <div class="vp-stat-row">
             <div id="card-min-pp" class="vp-stat" title="클릭 시 최저 평당가 매물 위치 확인">
               <div class="vp-stat-k">최저 평당가</div>
-              <div class="vp-stat-v" style="color:#38bdf8;">@${minP.toLocaleString()}</div>
+              <div class="vp-stat-v" style="color:#0284c7;">${minP.toLocaleString()}</div>
             </div>
             <div class="vp-stat">
               <div class="vp-stat-k">평균 평당가</div>
-              <div class="vp-stat-v" style="color:#e2e8f0;">@${avgP.toLocaleString()}</div>
+              <div class="vp-stat-v" style="color:#111111;">${avgP.toLocaleString()}</div>
             </div>
             <div id="card-max-pp" class="vp-stat" title="클릭 시 최고 평당가 매물 위치 확인">
               <div class="vp-stat-k">최고 평당가</div>
-              <div class="vp-stat-v" style="color:#f59e0b;">@${maxP.toLocaleString()}</div>
+              <div class="vp-stat-v" style="color:#c2410c;">${maxP.toLocaleString()}</div>
             </div>
           </div>
           <div id="villa-picked-info" class="vp-picked">${escHtml(pickedInfo)}</div>
@@ -978,7 +991,7 @@
               <tr>
                 <th class="c-dong">동</th>
                 <th class="c-num">평수</th>
-                <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#38bdf8;">@평당가 ${ascSort ? '▲' : '▼'}</th>
+                <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">평당가 ${ascSort ? '▲' : '▼'}</th>
                 <th class="c-num">가격</th>
                 <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가">공시가 · 비율</th>
                 <th class="c-floor-h">층</th>
@@ -1039,9 +1052,9 @@
   btn.textContent = '매물 수집';
   btn.style.cssText = `
     position: fixed; bottom: 90px; right: 60px; z-index: 999999;
-    background: #2563eb; color: #fff; border: none; border-radius: 10px;
+    background: #03c75a; color: #ffffff; border: none; border-radius: 10px;
     padding: 10px 15px; font-weight: 700; font-size: 12.5px; cursor: pointer;
-    box-shadow: 0 8px 20px rgba(37, 99, 235, 0.4);
+    box-shadow: 0 6px 18px rgba(3, 199, 90, 0.35);
   `;
   btn.onclick = () => autoScrollAndCollect(250);
   document.body.appendChild(btn);
