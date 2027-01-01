@@ -570,12 +570,22 @@
     return est > 0 ? est : 0;
   }
 
+  // 읍·면·리 지역(법정동)인지 — 공백으로 나눈 토큰이 '읍'·'면'·'리'로 끝날 때만 참.
+  // '오리동'·'면목동'·'신읍동'·'가리봉동'처럼 '동'으로 끝나는 이름은 건드리지 않는다.
+  function isEupMyeonRiName(name) {
+    const v = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
+    if (!v) return false;
+    return v.split(' ').some(tok => /(?:읍|면|리)$/.test(tok));
+  }
+
   // 자동 순회 3개 모드(서울·경기·인천) 전용 사전 필터 — 표에 넣고 공시가를 조회하기 전에 여기서 먼저 거른다.
+  //  · 읍·면·리 법정동 매물
   //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
   //  · 실거래추정가 대비 AUTO25_MIN_RH_DISCOUNT(-30%) 보다 덜 싼 매물(표시 비율 > -30.0%) 또는 실거래추정가 없음(표본 부족 '-')
   // rh_estimate.json 이 아직/실패로 없으면 실거래 조건은 건너뛰고 평수 조건만 본다.
   function auto25PreFilterPass(r) {
     if (!r) return false;
+    if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false; // 읍·면·리는 동·가 매물만 남긴다
     if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;
     if (!rhData || !rhData.data) return true;
     const est = rhEstimateManwonFor(r);
