@@ -697,21 +697,23 @@
 
   function auto25RowFromItem(item, guName) {
     if (!item) return null;
-    const articleNo = item.articleNumber != null ? String(item.articleNumber) : '';
+    // 목록 응답 항목은 { representativeArticleInfo, duplicatedArticleInfo } 묶음 형태
+    const info = item.representativeArticleInfo || item;
+    const articleNo = info.articleNumber != null ? String(info.articleNumber) : '';
     if (!articleNo) return null;
 
-    const pi = item.priceInfo || {};
-    const priceWon = Number(pi.dealPrice != null ? pi.dealPrice : (item.dealPrice != null ? item.dealPrice : 0)) || 0;
+    const pi = info.priceInfo || {};
+    const priceWon = Number(pi.dealPrice != null ? pi.dealPrice : (info.dealPrice != null ? info.dealPrice : 0)) || 0;
     const priceManwon = Math.round(priceWon / 10000);
     if (!(priceManwon > 0)) return null;
 
-    const si = item.spaceInfo || {};
+    const si = info.spaceInfo || {};
     const sqm = Number(si.exclusiveSpace != null ? si.exclusiveSpace : (si.exclusiveArea != null ? si.exclusiveArea : 0)) || 0;
     const pyeong = sqm > 0 ? +(sqm / 3.305785).toFixed(1) : 0;
     if (!(pyeong > 0)) return null;
     const perPyeong = Math.round(priceManwon / pyeong);
 
-    const detail = item.articleDetail || {};
+    const detail = info.articleDetail || {};
     const fd = detail.floorDetailInfo || {};
 
     // 층 표기: 목록 카드와 같은 형태(예: 2/2층 · 중층 · 저/4층)
@@ -729,10 +731,10 @@
       else if (target) floor = `${target}층`;
     }
 
-    // 연식(2자리 연도)
-    const bi = item.buildingInfo || {};
+    // 연식(2자리 연도) — buildingConjunctionDate(YYYYMMDD) 또는 approvalElapsedYear
+    const bi = info.buildingInfo || {};
     let yearBuilt = '-';
-    const ymd = bi.useApprovalDate || detail.useApprovalDate || item.useApprovalDate || bi.buildingConjunctionDate || detail.buildingConjunctionDate || '';
+    const ymd = bi.buildingConjunctionDate || bi.useApprovalDate || detail.useApprovalDate || info.useApprovalDate || detail.buildingConjunctionDate || '';
     const ym = String(ymd).match(/(?:19|20)\d{2}/);
     if (ym) {
       yearBuilt = ym[0].slice(2);
@@ -742,17 +744,24 @@
       if (elapsedRaw != null && Number.isFinite(elapsed)) yearBuilt = String((new Date().getFullYear() - elapsed) % 100).padStart(2, '0');
     }
 
-    // 방/욕
-    let roomsBath = '-';
-    const rc = item.roomCount != null ? item.roomCount : detail.roomCount;
-    const bc = item.bathRoomCount != null ? item.bathRoomCount : detail.bathRoomCount;
-    if (rc != null || bc != null) roomsBath = `${rc != null ? rc : '-'}/${bc != null ? bc : '-'}`;
-
-    const text = [item.articleName, item.complexName, item.nonComplexBuildingName, detail.articleFeatureDescription, detail.floorInfo]
+    const text = [info.articleName, info.complexName, info.nonComplexBuildingName, detail.articleFeatureDescription, detail.floorInfo]
       .filter(Boolean).map(String).join(' ').replace(/\s+/g, ' ').trim();
     const v1 = detectVirtualFirstFloor(text);
 
-    const dongRaw = String(item.dongName || (item.address && item.address.sector) || '').trim();
+    // 방/욕: 항목에 필드가 있으면 그대로, 없으면 카드 텍스트에서 추출(DOM 수집과 같은 기준)
+    let roomsBath = '-';
+    const rc = info.roomCount != null ? info.roomCount : detail.roomCount;
+    const bc = info.bathRoomCount != null ? info.bathRoomCount : detail.bathRoomCount;
+    if (rc != null || bc != null) roomsBath = `${rc != null ? rc : '-'}/${bc != null ? bc : '-'}`;
+    else roomsBath = extractRoomsBath(text);
+
+    // 이 목록 API의 dongName은 '1동' 같은 건물 동 이름일 수 있어 주소의 행정동(sector, 예: 혜화동)을 우선한다
+    const addr = info.address || {};
+    let dongRaw = addr.sector ? String(addr.sector).trim() : '';
+    if (!/(동|가)$/.test(dongRaw)) {
+      const dn = String(info.dongName || '').trim();
+      dongRaw = /(동|가)$/.test(dn) ? dn : (dongRaw || dn);
+    }
     const dong = dongRaw || '-';
 
     return {
@@ -831,6 +840,7 @@
 
   function rerenderAuto25() {
     renderPanel(auto25VisibleRows());
+    try { window.__villaAuto25Debug = { shown: auto25VisibleRows().length, hidden160: auto25Hidden.size, total: auto25Map.size, running: auto25Running, idx: auto25Progress.idx, name: auto25Progress.name }; } catch (e) { /* 무시 */ }
   }
 
   function applyAuto25Filter(r) {
@@ -872,7 +882,7 @@
       const result = (j && j.result) || {};
       const list = Array.isArray(result.list) ? result.list : [];
       out.push.apply(out, list);
-      if (!window.__villaAuto25Sample && list.length) { try { window.__villaAuto25Sample = JSON.stringify(list[0]).slice(0, 8000); } catch (e) { /* 무시 */ } }
+      if (!window.__villaAuto25Sample && list.length) { try { const it0 = list[0]; const inf0 = it0.representativeArticleInfo || it0; const slim0 = {}; Object.keys(inf0).forEach(k => { if (k !== 'articleMediaDto' && k !== 'articleMedia' && k !== 'articleMediaInfo') slim0[k] = inf0[k]; }); window.__villaAuto25Sample = JSON.stringify({ topKeys: Object.keys(it0), infoKeys: Object.keys(inf0), slim: slim0, duplKeys: it0.duplicatedArticleInfo ? Object.keys(it0.duplicatedArticleInfo) : null, totalCount: result.totalCount, hasNextPage: result.hasNextPage }).slice(0, 6000); } catch (e) { /* 무시 */ } }
       if (!seed && result.seed) seed = result.seed;
       if (!result.hasNextPage) break;
       pageToken = result.nextPageToken || '';
