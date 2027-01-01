@@ -1767,7 +1767,7 @@
       prevDong = r.dong;
       const groupHeaderHtml = isNewGroup ? `
         <tr class="villa-group">
-          <td colspan="8">
+          <td colspan="9">
             <span class="vg-dong">${escHtml(r.dong)}</span><span class="vg-avg">평균 ${r.groupAvgPerPyeong.toLocaleString()}</span>
           </td>
         </tr>
