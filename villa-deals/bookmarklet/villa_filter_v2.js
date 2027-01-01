@@ -616,6 +616,8 @@
       result = { status: 'error', error: (e && e.message) ? e.message : '조회 실패' };
     }
     gongsiCache.set(articleNo, result);
+    // 자동 순회 모드: 공시가 결과가 나온 즉시 130% 초과면 표에서 조용히 제거(깜빡임 없이)
+    if (auto25Mode) applyAuto25Filter(row);
     refreshGongsiCells(articleNo);
 
     // 상세 페이지의 중개사 설명(전체 텍스트)으로 실1층/공부반지 태그 갱신
