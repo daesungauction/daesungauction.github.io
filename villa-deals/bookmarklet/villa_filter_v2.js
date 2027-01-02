@@ -3,6 +3,7 @@
   document.getElementById('custom-villa-collector-25')?.remove();
   document.getElementById('custom-villa-collector-incheon')?.remove();
   document.getElementById('custom-villa-collector-gyeonggi')?.remove();
+  document.getElementById('custom-villa-gap')?.remove();
   document.getElementById('custom-villa-buttons')?.remove();
   document.getElementById('custom-villa-autoscroll')?.remove();
   document.getElementById('custom-villa-panel')?.remove();
@@ -251,6 +252,91 @@
     return Array.isArray(list) && list.indexOf(dong) >= 0;
   }
 
+  // ── 2026 급지표 1.0~3.0 지역 강조 (숫자 표시 없음 · 동 칸 강조만 · 2027-01-02 사용자: "이 위치도 강조해줘 / 뒷부분 말고 3.0까지만 / 숫자를 달지말고 걍 강조로" · "비슷한 급들의 지방도 마찬가지로 강조") ──
+  //  · 서울 25개구 · 서울 갭 1억↓ · 경기 22개 · 지방 유형1·유형3(최상급 핵심 동) 전 버튼 공통
+  //  · 반드시 시도 + 시군구 + 법정동 쌍 매칭 — 송파구 신천동 O / 대구 동구 신천동 X · 양천구 목동 O / 화성시 동탄구 목동 X · 수원시 장안구 정자동 X(성남시 분당구 정자동 O)
+  //  · 목록 API 의 dongShort 는 행정동 이름일 수 있어(반포1동·삼성2동·목1동·금호1가동 등) 법정동 이름과 행정동 이름을 함께 매칭한다
+  //  · 급지표 숫자(1.4·2.2 등)는 표시하지 않는다 — 최상급지(1.0~1.9) 는 `최상급` · 상급지(2.0~3.0) 는 `상급` 남색/파랑 칩만
+  const PREMIUM_TIER_LABEL = { top: '최상급', mid: '상급' };
+  const PREMIUM_2026_RULES = [
+    // ── 서울 · 경기 1.0~1.9 최상급지 ──
+    { tier: 'top', sido: '서울', gu: '강남구', re: /^(?:압구정동|청담동|대치\d*동|삼성\d*동|도곡\d*동|개포\d*동|일원\d*동|일원본동|역삼\d*동|수서동|자곡동)$/ },
+    { tier: 'top', sido: '서울', gu: '서초구', re: /^(?:반포동|반포본동|반포\d+동|잠원동|서초\d*동|방배\d*동)$/ },
+    { tier: 'top', sido: '서울', gu: '송파구', re: /^(?:잠실\d*동|신천동|잠실본동)$/ },
+    { tier: 'top', sido: '서울', gu: '용산구', re: /^(?:한남동|이촌\d*동)$/ },
+    { tier: 'top', sido: '서울', gu: '성동구', re: /^성수(?:동)?[12]가(?:\d*동)?$/ },
+    { tier: 'top', sido: '서울', gu: '영등포구', re: /^(?:여의도동|여의동)$/ },
+    { tier: 'top', sido: '서울', gu: '양천구', re: /^(?:목동|목\d동)$/ },
+    // ── 서울 · 경기 2.0~3.0 상급지 ──
+    { tier: 'mid', sido: '서울', gu: '동작구', re: /^(?:흑석동|노량진\d*동|사당\d*동|동작동|상도\d*동)$/ },
+    { tier: 'mid', sido: '서울', gu: '송파구', re: /^(?:오륜동|둔촌\d*동|가락\d*동|가락본동|문정\d*동|장지동|거여\d*동|마천\d*동|송파\d*동)$/ },
+    { tier: 'mid', sido: '서울', gu: '마포구', re: /^(?:마포동|용강동|도화동|염리동|대흥동|신공덕동|아현동|공덕동|성산\d*동)$/ },
+    { tier: 'mid', sido: '서울', gu: '성동구', re: /^(?:옥수동|왕십리도선동|상왕십리동|하왕십리동|도선동|홍익동|금호동[1-4]가|금호[1-4]가동)$/ },
+    { tier: 'mid', sido: '서울', gu: '광진구', re: /^(?:광장동|자양\d*동|구의\d*동)$/ },
+    { tier: 'mid', sido: '서울', gu: '강동구', re: /^(?:고덕\d*동|상일\d*동|명일\d*동|암사\d*동)$/ },
+    { tier: 'mid', sido: '서울', gu: '영등포구', re: /^(?:당산동[1-6]가|당산\d동|문래동[1-6]가|문래\d동|신길\d*동)$/ },
+    { tier: 'mid', sido: '서울', gu: '서대문구', re: /^북아현동$/ },
+    { tier: 'mid', sido: '서울', gu: '강서구', re: /^마곡동$/ },
+    { tier: 'mid', sido: '서울', gu: '구로구', re: /^신도림동$/ },
+    { tier: 'mid', sido: '서울', gu: '중구', re: /^신당\d*동$/ },
+    { tier: 'mid', sido: '경기', gu: '과천시', re: /^(?:중앙동|별양동|원문동|부림동|문원동|관문동|과천동|갈현동)$/ },
+    { tier: 'mid', sido: '경기', gu: '성남시 분당구', re: /^(?:백현동|삼평동|판교동|운중동|정자\d*동|수내\d*동|서현\d*동|이매\d*동|야탑\d*동|구미동|금곡동|분당동)$/ },
+    { tier: 'mid', sido: '경기', gu: '성남시 수정구', re: /^창곡동$/ },
+    { tier: 'mid', sido: '경기', gu: '하남시', re: /^학암동$/ },
+    // ── 지방 최상급 핵심 동 (2027-01-02 추가) ──
+    { tier: 'top', sido: '부산', gu: '해운대구', re: /^(?:우동|중동)$/ },
+    { tier: 'top', sido: '부산', gu: '수영구', re: /^(?:남천동|광안동|민락동)$/ },
+    { tier: 'top', sido: '부산', gu: '동래구', re: /^온천동$/ },
+    { tier: 'top', sido: '대구', gu: '수성구', re: /^(?:범어동|만촌동)$/ },
+    { tier: 'top', sido: '대전', gu: '유성구', re: /^도룡동$/ },
+    { tier: 'top', sido: '대전', gu: '서구', re: /^둔산동$/ },
+    { tier: 'top', sido: '광주', gu: '남구', re: /^봉선동$/ },
+    { tier: 'top', sido: '광주', gu: '서구', re: /^치평동$/ },
+    { tier: 'top', sido: '울산', gu: '남구', re: /^(?:옥동|신정동)$/ },
+    { tier: 'top', sido: '전북', gu: '전주시 덕진구', re: /^만성동$/ },
+    { tier: 'top', sido: '경남', gu: '창원시 성산구', re: /^(?:용호동|상남동)$/ },
+    { tier: 'top', sido: '세종', gu: '세종시', re: /^(?:어진동|나성동|새롬동|다정동)$/ },
+    { tier: 'top', sido: '충북', gu: '청주시 흥덕구', re: /^복대동$/ },
+    { tier: 'top', sido: '충남', gu: '천안시 서북구', re: /^불당동$/ }
+  ];
+
+  // 2026 급지표 강조 대상인가 — 'top'(최상급지 1.0~1.9) | 'mid'(상급지 2.0~3.0) | ''(대상 아님). 시도+시군구+법정동 쌍 매칭
+  function premiumGrade2026(r) {
+    if (!r) return '';
+    const sido = sidoShort(r.sido || '');
+    const gu = String(r.guName || '').trim();
+    const dong = String(r.dongShort || r.dong || '').replace(/\s+/g, '');
+    if (!sido || !gu || !dong || dong === '-') return '';
+    const tokens = dong.split('·');
+    for (let i = 0; i < PREMIUM_2026_RULES.length; i++) {
+      const rule = PREMIUM_2026_RULES[i];
+      if (rule.sido !== sido || rule.gu !== gu) continue;
+      for (let k = 0; k < tokens.length; k++) {
+        if (rule.re.test(tokens[k])) return rule.tier;
+      }
+    }
+    return '';
+  }
+
+  // 동 칸 강조 칩 — 숫자 없이 '최상급' / '상급' 남색·파랑 칩만 (툴팁에 2026 급지표 · 시도 시군구 동)
+  function premiumBadgeHtml(tier, r) {
+    if (!tier) return '';
+    const label = PREMIUM_TIER_LABEL[tier] || '';
+    if (!label) return '';
+    const kind = tier === 'top' ? '최상급지' : '상급지';
+    const where = [r && r.sido, r && r.guName, r && (r.dongShort || r.dong)].filter(Boolean).join(' ');
+    const tip = `2026 급지표 ${kind} · ${where}`;
+    return `<span class="pg-chip ${tier === 'top' ? 'pg-top' : 'pg-mid'}" title="${escHtml(tip)}">${escHtml(label)}</span>`;
+  }
+
+
+  // ── 서울 갭 1억↓ (6번째 버튼 · 2027-01-02 사용자 확정: "서울 25개구 자동에서 비롯해서 버튼 하나 더 · 매매가 3억 이하 · 전세 껴있는 물건만 · 갭 1억까지") ──
+  //  · 서울 25개구 자동과 같은 서울 25개구 · 매매 · 유형 8종 · 사용승인일 15년 이상 · 전용 10평 이상 · 읍·면·리 뺌 · 역세권/재개발 1km · 위장/부분매매 필터
+  //  · 매매가 상한은 3억 이하(dealPrice max 300,000,000원) — 네이버 요청 필터와 클라이언트 필터 양쪽에 건다
+  //  · 실거래추정 -30%↓ · 공시가 비율 130%↓ 선필터는 이 모드에서 걸지 않는다 (전세 승계 + 갭 1억 이하만 본다)
+  const SEOUL_GAP_NAME = '서울 갭 1억↓';
+  const SEOUL_GAP_MAX_PRICE_MAN = 30000;   // 매매가 3억 이하 (만 원)
+  const SEOUL_GAP_MAX_GAP_MAN = 10000;     // 갭(매매가 - 전세보증금) 1억 이하 (만 원)
 
   const AUTO25_MAX_RATIO = 130;            // 자동 순회 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
   const AUTO25_MIN_RH_DISCOUNT = -30;      // 자동 순회 모드: 실거래추정가 대비 이 값(%) 이하로 싼 매물만 표시 (매매가 ≤ 추정가 × 0.70)
@@ -696,6 +782,37 @@
     return { isVirtual1F: r.isVirtual1F, tag: r.virtual1FTag || '', cues: r.virtual1FCues || [] };
   }
 
+  // ── 반지하·지층 + 평당가 500만 원 이하 강조 (빌라류 A05·A06·A07·C02 전용 · 2027-01-02 사용자: "강조좀 넣어줘. 반지하층이면 평당가 500 이하." / "빌라만 말하는거야 맞지?") ──
+  //  · 대상 유형: 빌라류(연립 A05 · 다세대 A06 · 도시형생활주택 A07 · 빌라 C02)만 — 단독/다가구(C03)·전원주택(C04)·상가주택(D05)·재개발(F01) 등 토지 기준(type1) 행은 강조하지 않는다
+  //  · 반지하·지층 판정: 층 표기 B1/N층·지하·지층·반지하(parseFloorSpec kind 'under') 또는 기존 저/N층 반지하 우선 규칙(kind 'band' low) ·
+  //    설명 글에 지하 단서(hasUndergroundCue)가 있어도 해당 — 단 설명에 '반지하 아님 · 1층 · 지상' 같은 명시적 부정(hasExplicitNotUnder)이 있으면 지상층으로 본다
+  //  · 평당가(r.perPyeong, 만 원/평) <= 500 이면 행 배경(#fff8e1) + 왼쪽 강조 바 + `반지하 500↓` 배지
+  const SEMI_500_MAX_PYEONG_PRICE = 500;
+  const SEMI_500_TIP = '반지하(지층·저층) + 평당가 500만 원 이하 강조 표시';
+
+  // 반지하·지층 매물인가 — 빌라류(A05·A06·A07·C02)만 true (type1 / 토지 기준 행은 false)
+  function isSemiBasementRow(r) {
+    if (!r) return false;
+    if (r.type1) return false;
+    const rt = String(r.realEstateType || '').toUpperCase();
+    if (TYPE3_TYPES.indexOf(rt) < 0) return false;
+    const desc = (r.articleNo && typeof detailDescCache !== 'undefined') ? (detailDescCache.get(r.articleNo) || '') : '';
+    const text = `${r.text || ''} ${r.featureDesc || ''} ${r.articleName || ''} ${desc}`;
+    const spec = parseFloorSpec(r.floor || '');
+    const underByFloor = spec.kind === 'under';
+    const lowBand = spec.kind === 'band' && spec.band === 'low';
+    if (underByFloor || lowBand) return !hasExplicitNotUnder(text);   // 명시적 부정('반지하 아님·1층·지상')이면 지상층으로 본다
+    return hasUndergroundCue(text);
+  }
+
+  // 반지하·지층 + 평당가 500만 원 이하 강조 대상인가
+  function isSemi500Row(r) {
+    if (!isSemiBasementRow(r)) return false;
+    const pp = Number(r && r.perPyeong);
+    if (!Number.isFinite(pp) || pp <= 0) return false;
+    return pp <= SEMI_500_MAX_PYEONG_PRICE;
+  }
+
   function formatGongsiManwon(val) {
     if (val >= 10000) {
       const uk = Math.floor(val / 10000);
@@ -725,6 +842,13 @@
   }
 
   function gongsiCellHtml(r) {
+    if (r && r.gapMode) {   // 서울 갭 1억↓: 공시가 자동조회 없음 — 표에는 - (원하면 공시가 순차조회로 따로 조회)
+      const gg = r.articleNo ? gongsiCache.get(r.articleNo) : null;
+      if (!gg || gg.status !== 'done' || !(gg.price > 0)) {
+        if (gg && gg.status === 'loading') return `<span class="gs-wait">조회중…</span>`;
+        return `<span class="gs-none" title="서울 갭 1억↓ 모드는 공시가를 자동 조회하지 않습니다 · 필요하면 위 공시가 순차조회 버튼으로 조회">-</span>`;
+      }
+    }
     if (r && r.type1) return `<span class="gs-none" title="단독·다가구·전원주택·상가주택·재개발은 호별 공시가가 제공되지 않습니다">-</span>`;
     if (!r.articleNo) {
       return `<span class="gs-none" title="매물번호를 찾지 못했습니다. 목록에서 '매물목록 펼치기' 후 다시 수집해 주세요.">―</span>`;
@@ -1320,6 +1444,156 @@
     return !!d && d.diff <= AUTO25_MIN_RH_DISCOUNT;
   }
 
+  // ── 서울 갭 1억↓ — 전세 승계 실측 파싱 · 갭 계산 (6번째 버튼) ─────────────
+  //  실측 근거(2027-01-02 fin.land.naver.com · 매물 2669335910 중계동 동신 나동 매매 9,500만):
+  //   · 상세 페이지 HTML(/articles/매물번호)의 서버 데이터 priceInfo 에 { price(매매가, 원), previousDeposit(기전세금, 원), previousMonthlyRent(기월세, 원) } 가 들어 있다
+  //     (화면 '기본 정보'에도 매매가 9,500만원 · 기전세금 5,800만원 으로 표시 · 매물 소개에 '전세금: 5800만원 (세안고 매입)' · 실측 previousDeposit 58000000 · previousMonthlyRent 0)
+  //   · previousMonthlyRent > 0 이면 월세(반전세) 승계라서 뺀다 · previousDeposit 0 이면 빈집(공실·입주가능)이라서 뺀다
+  //   · 상세 가격정보에 기전세금이 없을 때만 상세 설명 글(articleDescription) + 목록 요약(articleFeatureDescription)에서 전세 승계 문구와 금액을 파싱한다
+  //   · 금액이 실제로 파싱돼 갭 <= 1억이 확인되는 물건만 통과한다 (거짓 숫자로 채우지 않는다)
+  const gapJeonseCache = new Map();   // articleNo → { ok, depositMan, source, reason } 상세 기전세금 확인 결과
+
+  // 서울 갭 1억↓ 네이버 요청 필터 — 매매 · 유형 8종 · 매매가 3억 이하 · 사용승인일 15년 이상 (화면 URL 필터 무시)
+  function buildSeoulGapFilter() {
+    return {
+      tradeTypes: ['A1'],
+      realEstateTypes: METRO_FIXED_TYPES.slice(),
+      dealPrice: { max: SEOUL_GAP_MAX_PRICE_MAN * 10000 },
+      approvalElapsedYear: { min: METRO_MIN_APPROVAL_ELAPSED_YEAR }
+    };
+  }
+
+  // 한국식 금액 표기 → 만 원 정수. '2억 5천'→25000 · '1억8천'→18000 · '2.3억'→23000 · '1억 5,000'→15000 · '5,800만원'→5800 · '18,000'→18000
+  function parseGapAmountManwon(raw) {
+    const s = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+    if (!s) return null;
+    let m = s.match(/^(\d+(?:\.\d+)?)\s*억(?:\s*(\d[\d,]*(?:\.\d+)?)\s*(천)?\s*(만)?)?/);
+    if (m) {
+      let man = Math.round(Number(m[1]) * 10000);
+      if (m[2] != null) {
+        const n2 = Number(String(m[2]).replace(/,/g, ''));
+        if (m[3] === '천') man += Math.round(n2 * 1000);
+        else if (m[4] === '만' || n2 >= 100) man += Math.round(n2);
+        else man += Math.round(n2 * 1000);   // '2억 5' → 5천
+      }
+      return man;
+    }
+    m = s.match(/^(\d+(?:\.\d+)?)\s*천\s*만?/);
+    if (m) return Math.round(Number(m[1]) * 1000);
+    m = s.match(/^(\d[\d,]*(?:\.\d+)?)/);
+    if (m) {
+      const n = Number(m[1].replace(/,/g, ''));
+      return Number.isFinite(n) ? Math.round(n) : null;
+    }
+    return null;
+  }
+
+  // '전세 놓을시/전세 가능/전세로 전환' 같은 예정·가능 표현은 승계가 아니다 — 금액 파싱 전에 지운다
+  const GAP_FUTURE_JEONSE_RE = /전세\s*(?:놓을\s*(?:시|때)?|놓으면|놓고|놓기|놓는|가능|예정|전환|로\s*(?:전환|임대|돌)|받아|구하|문의)[^.,;。\n)]{0,20}/g;
+  // 월세·반전세만 있는 매물 (보증금 1000/50 같은 슬래시 표기도 월세)
+  const GAP_MONTHLY_TEXT_RE = /(반\s*전세|월세|단기\s*임대|보증금\s*\d[\d,]*\s*(?:만?\s*원?)?\s*\/\s*\d)/;
+  // 금액 표기 — '2억 5천' · '2.3억' · '1억8천' · '1억 5,000' · '5,800만원' · '5천' · '18,000'
+  const GAP_AMOUNT_SRC = '(\\d+(?:\\.\\d+)?\\s*억(?:\\s*\\d[\\d,]*(?:\\.\\d+)?\\s*(?:천|만)?)?|\\d+(?:\\.\\d+)?\\s*천\\s*만?|\\d[\\d,]*(?:\\.\\d+)?\\s*만\\s*원?|\\d[\\d,]{2,})';
+  // 전세 승계 문구 + 금액 — '전세 2억 5천' · '전세2억' · '보증금 1억8천' · '전세안고 2.3억' · '전세끼고 18,000' · '임차인 전세 1억 5,000' · '기전세금 5,800만'
+  const GAP_JEONSE_TEXT_RE = new RegExp('(?:전세\\s*보증금|전세금|임차인\\s*전세|세입자\\s*전세|기전세금|전세|보증금|세\\s*안고|세\\s*끼고)\\s*(?:를\\s*)?(?:안고|안은|끼고|낀|승계|인수|매입|매도|포함)?\\s*[:：]?\\s*' + GAP_AMOUNT_SRC);
+  const GAP_EMPTY_HOUSE_RE = /(공실|입주\s*가능|즉시\s*입주|즉시입주|비어\s*있)/;
+
+  // 상세 설명 글에서 전세 승계 보증금 파싱 — 월세(반전세) · 전세 놓을시/가능 같은 예정 표현 · 빈집은 뺀다
+  function parseGapJeonseFromText(text) {
+    const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!t) return { ok: false, reason: '설명 글 없음' };
+    if (GAP_MONTHLY_TEXT_RE.test(t)) return { ok: false, reason: '월세(반전세) 승계' };
+    const cleaned = t.replace(GAP_FUTURE_JEONSE_RE, ' ');
+    const m = cleaned.match(GAP_JEONSE_TEXT_RE);
+    if (!m) {
+      if (GAP_EMPTY_HOUSE_RE.test(t)) return { ok: false, reason: '빈집(공실·입주가능)' };
+      return { ok: false, reason: '전세 승계 문구 없음' };
+    }
+    const amt = parseGapAmountManwon(m[1]);
+    if (!(amt > 0)) return { ok: false, reason: '전세보증금 금액 미확인' };
+    return { ok: true, depositMan: amt, source: 'text' };
+  }
+
+  // 상세 HTML 서버 데이터 priceInfo 실측 파싱 — { priceWon, previousDepositWon, previousMonthlyRentWon } (없으면 null)
+  //  실제 HTML 은 이스케이프가 겹쳐 있어 \\\"previousDeposit\\\":58000000 형태이고, 백슬래시 개수를 가리지 않고 읽는다
+  function parseGapPriceInfoFromHtml(html) {
+    const s = String(html == null ? '' : html);
+    if (s.indexOf('previousDeposit') < 0) return null;
+    const mDep = s.match(/\\*"previousDeposit\\*"\s*:\s*(-?\d+)/);
+    if (!mDep) return null;
+    const mPrice = s.match(/priceInfo\\*"\s*:\s*\{\s*\\*"price\\*"\s*:\s*(\d+)/);
+    const mMon = s.match(/\\*"previousMonthlyRent\\*"\s*:\s*(-?\d+)/);
+    return {
+      priceWon: mPrice ? (Number(mPrice[1]) || 0) : 0,
+      previousDepositWon: Math.max(0, Number(mDep[1]) || 0),
+      previousMonthlyRentWon: mMon ? Math.max(0, Number(mMon[1]) || 0) : 0
+    };
+  }
+
+  // 상세 HTML 에서 매물 소개(articleDescription) · 목록 요약(articleFeatureDescription) 글 추출 (이스케이프 복원)
+  function extractGapTextFromHtml(html) {
+    const s = String(html == null ? '' : html);
+    const clean = (x) => String(x || '').replace(/\\+n/g, ' ').replace(/\\+"/g, '"').replace(/\\+/g, ' ').replace(/\s+/g, ' ').trim();
+    const mDesc = s.match(/articleDescription\\*"\\*:\s*\\*"([\s\S]*?)\\+",\\+"isAddressExposed/);
+    const mFeat = s.match(/articleFeatureDescription\\*"\\*:\s*\\*"([\s\S]*?)\\+",\\+"articleDescription/);
+    return [clean(mFeat ? mFeat[1] : ''), clean(mDesc ? mDesc[1] : '')].filter(Boolean).join(' ');
+  }
+
+  // 전세 승계 판정 — 상세 priceInfo 실측(기전세금) 우선, 없으면 설명 글 파싱. 성공 시 { ok:true, depositMan, source:'api'|'text' }
+  function judgeGapJeonse(priceInfo, text) {
+    if (priceInfo && priceInfo.previousDepositWon > 0) {
+      if (priceInfo.previousMonthlyRentWon > 0) return { ok: false, reason: '월세(반전세) 승계' };
+      return { ok: true, depositMan: Math.round(priceInfo.previousDepositWon / 10000), source: 'api' };
+    }
+    return parseGapJeonseFromText(text);
+  }
+
+  // 갭 = 매매가 - 전세보증금 (만 원)
+  function gapManOf(priceManwon, depositMan) {
+    return Math.round(Number(priceManwon) || 0) - Math.round(Number(depositMan) || 0);
+  }
+
+  // 갭 1억 이하 통과 — 전세보증금이 확인(> 0)되고 갭 <= 1억 (무갭·역전세도 갭이 1억 이하면 통과)
+  function gapPasses(priceManwon, depositMan) {
+    const d = Math.round(Number(depositMan) || 0);
+    if (!(d > 0)) return false;
+    return gapManOf(priceManwon, depositMan) <= SEOUL_GAP_MAX_GAP_MAN;
+  }
+
+  // 서울 갭 1억↓ 사전 필터 — 읍·면·리 뺌 · 전용 10평 이상 · 매매가 3억 이하 · 사용승인일 15년 이상 (prepareMetroFixedRow 뒤에 부른다)
+  function gapPreFilterPass(r) {
+    if (!r) return false;
+    if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false;   // 읍·면·리 매물은 뺌
+    if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;                                      // 전용 10평 이상
+    if (!(Number(r.priceManwon) > 0)) return false;
+    if (Number(r.priceManwon) > SEOUL_GAP_MAX_PRICE_MAN) return false;                               // 매매가 3억 이하
+    if (!rowAge15Pass(r)) return false;                                                              // 사용승인일 15년 이상 (연식 미확인도 뺌)
+    return true;
+  }
+
+  // 금액 표기 — 1억 이상 '2.85억' · 1억 미만 '8,500만'
+  function gapAmountText(manwon) {
+    const v = Math.round(Number(manwon) || 0);
+    if (Math.abs(v) >= 10000) {
+      const eok = Math.round(v / 100) / 100;
+      return `${eok}억`;
+    }
+    return `${v.toLocaleString()}만`;
+  }
+
+  // 가격 셀(서울 갭 1억↓ 모드) — 매매 · 전세 · 갭 배지 3줄
+  function gapPriceCellHtml(r) {
+    if (!r) return '-';
+    const dep = Number(r.jeonseDepositMan) || 0;
+    const gap = Number.isFinite(Number(r.gapMan)) ? Number(r.gapMan) : gapManOf(r.priceManwon, dep);
+    const gapTxt = gap < 0 ? `역전세 ${gapAmountText(-gap)}` : `갭 ${gapAmountText(gap)}`;
+    const srcTxt = r.jeonseSource === 'text' ? '상세 설명 글 파싱' : '상세 기전세금 실측';
+    const tip = `매매 ${gapAmountText(r.priceManwon)} − 전세보증금 ${gapAmountText(dep)} = 갭 ${gapAmountText(gap)} (${srcTxt})`;
+    return `<div class="gp-deal">매매 ${escHtml(gapAmountText(r.priceManwon))}</div>`
+      + `<div class="gp-jeonse">전세 ${escHtml(gapAmountText(dep))}</div>`
+      + `<div class="gp-gap${gap < 0 ? ' gp-gap-neg' : ''}" title="${escHtml(tip)}">${escHtml(gapTxt)}</div>`;
+  }
+
   function rhHeaderTitle() {
     const monthsTxt = rhData ? rhMonthsText(rhData.months) : '';
     const base = '국토부 연립·다세대 매매 실거래가(중개거래만 · 해제 뺌) 최근 12개월 중간값 기준 추정가 · 호가 ÷ 추정가'
@@ -1357,6 +1631,7 @@
   }
 
   function rhCellHtml(r) {
+    if (r && r.gapMode && r.type1) return `<span class="rh-none" title="서울 갭 1억↓ 모드의 단독·다가구·전원주택·상가주택·재개발 행은 실거래추정을 표시하지 않습니다">-</span>`;
     if (r && r.type1) return landEstimateCellHtml(r);
     if (!rhData) {
       if (rhError) return `<span class="rh-none" title="${escHtml('실거래 통계를 불러오지 못했습니다 · ' + rhError)}">-</span>`;
@@ -2525,6 +2800,10 @@
 
   function auto25VisibleRows() {
     const out = [];
+    if (auto25Program === 'seoulgap') {   // 서울 갭 1억↓: 표에 담긴 행은 이미 전세 승계 + 갭 1억 이하 확인을 마쳤다
+      auto25Map.forEach((r, no) => { if (!auto25Hidden.has(no)) out.push(r); });
+      return out;
+    }
     const type1 = auto25Program === 'type1';
     auto25Map.forEach((r, no) => {
       if (auto25Hidden.has(no)) return;
@@ -2586,6 +2865,7 @@
     if (auto25Running || !auto25Resume) return null;
     const r = auto25Resume;
     if (r.program === 'metro') return runAuto25(r.region, { resume: true });
+    if (r.program === 'seoulgap') return runSeoulGap({ resume: true });
     return runTypeAuto(r.program, { resume: true });
   }
 
@@ -2628,6 +2908,20 @@
         btnEl.style.border = '1.5px solid #03c75a';
       }
     });
+    const gapBtnEl = document.getElementById('custom-villa-gap');
+    if (gapBtnEl) {
+      if (auto25Running && auto25Program === 'seoulgap') {
+        gapBtnEl.textContent = '■ 중지';
+        gapBtnEl.style.background = '#dc2626';
+        gapBtnEl.style.color = '#ffffff';
+        gapBtnEl.style.border = '1.5px solid #dc2626';
+      } else {
+        gapBtnEl.textContent = (!auto25Running && auto25ResumeMatches('seoulgap', 'seoulgap')) ? auto25ResumeButtonText(auto25Resume) : SEOUL_GAP_NAME;
+        gapBtnEl.style.background = '#ffffff';
+        gapBtnEl.style.color = '#02a84c';
+        gapBtnEl.style.border = '1.5px solid #03c75a';
+      }
+    }
     const typeBtns = [
       { key: 'type3', id: 'custom-villa-type3', text: TYPE3_NAME },
       { key: 'type1', id: 'custom-villa-type1', text: TYPE1_NAME }
@@ -2661,6 +2955,7 @@
   function applyAuto25Filter(r) {
     if (!auto25Mode || !r || !r.articleNo) return;
     if (auto25Program === 'type1') return;
+    if (auto25Program === 'seoulgap') return;   // 서울 갭 1억↓: 공시가 130% 컷 없음
     if (auto25Hidden.has(r.articleNo)) return;
     if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) {
       auto25Hidden.add(r.articleNo);
@@ -2989,6 +3284,152 @@
     updateAuto25UI();
   }
 
+  // ── 서울 갭 1억↓ 자동 순회 (서울 25개구 · 매매가 3억 이하 · 전세 승계 · 갭 1억 이하) ──
+  //  · 목록(legalDivisionArticleList)으로 후보를 모은 뒤, 후보마다 상세 페이지 HTML 을 받아 기전세금(previousDeposit)을 실측한다
+  //  · 상세 확인 결과 전세 승계(기전세금 > 0 · 기월세 0)이고 갭(매매가 - 전세보증금) <= 1억인 물건만 표(auto25Map)에 담는다
+  async function lookupGapJeonse(r) {
+    if (!r || !r.articleNo) return null;
+    if (gapJeonseCache.has(r.articleNo)) return gapJeonseCache.get(r.articleNo);
+    let res;
+    try {
+      const html = await fetchArticleDetailHtml(r.articleNo);
+      const pi = parseGapPriceInfoFromHtml(html);
+      const detailText = extractGapTextFromHtml(html);
+      const allText = `${r.featureDesc || ''} ${detailText}`.trim();
+      if (r.type1 && type1CueTarget(r) && type1FakeDetailCue(detailText)) {
+        res = { ok: false, reason: '위장·부분매매 단서' };
+      } else {
+        res = judgeGapJeonse(pi, allText);
+      }
+      if (detailText && !detailDescCache.has(r.articleNo)) detailDescCache.set(r.articleNo, detailText);
+    } catch (e) {
+      res = { ok: false, reason: '상세 조회 실패' };
+    }
+    gapJeonseCache.set(r.articleNo, res);
+    await sleep(250 + Math.random() * 200);
+    return res;
+  }
+
+  async function fetchArticleDetailHtml(articleNo) {
+    const res = await fetch(apiUrl(`/articles/${articleNo}`), { credentials: 'include' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.text();
+  }
+
+  async function runSeoulGap(opts) {
+    if (auto25Running && auto25Program === 'seoulgap') { auto25Stop = true; updateAuto25UI(); return; }
+    if (auto25Running) {
+      auto25Stop = true;
+      updateAuto25UI();
+      for (let i = 0; i < 100 && auto25Running; i++) await sleep(100);
+      if (auto25Running) { auto25Session++; auto25Running = false; }
+    }
+
+    const units = SEOUL_GU;
+    const wantResume = !!(opts && opts.resume) || (!opts && !auto25Running && auto25ResumeMatches('seoulgap', 'seoulgap'));
+    const canResume = wantResume && auto25ResumeMatches('seoulgap', 'seoulgap');
+    const startIdx = canResume ? auto25Resume.nextIdx : 0;
+    const mySession = ++auto25Session;
+    auto25Region = 'seoulgap';
+    auto25Program = 'seoulgap';
+    auto25Mode = true;
+    auto25Running = true;
+    auto25Stop = false;
+    if (!canResume) {
+      auto25Map.clear();
+      auto25Hidden.clear();
+      gapJeonseCache.clear();
+    }
+    auto25Resume = null;
+    auto25Progress = canResume
+      ? { idx: startIdx + 1, name: units[startIdx] ? units[startIdx].name : '', total: units.length, done: false, stopped: false, progressLabel: SEOUL_GAP_NAME }
+      : { idx: 0, name: '', total: units.length, done: false, stopped: false, progressLabel: SEOUL_GAP_NAME };
+    auto25CurRatio = 0;
+    let lastCompleted = startIdx - 1;
+
+    if (gongsiRunning) {
+      gongsiStop = true;
+      for (let i = 0; i < 20 && gongsiRunning; i++) await sleep(100);
+    }
+    if (mySession !== auto25Session) return;
+
+    if (isMinimized) setMinimized(false);
+    pickedInfo = '';
+    rerenderAuto25();
+    updateAuto25UI();
+
+    const filterBase = buildSeoulGapFilter();
+    for (let i = startIdx; i < units.length; i++) {
+      if (auto25Stop || mySession !== auto25Session) break;
+      const gu = units[i];
+      auto25Progress.idx = i + 1;
+      auto25Progress.name = gu.name;
+      auto25CurRatio = 0;
+      updateAuto25UI();
+
+      let items = [];
+      try {
+        items = await fetchAuto25District(gu, filterBase);
+      } catch (e) {
+        items = [];
+      }
+      if (mySession !== auto25Session) return;
+      if (auto25Stop) break;
+
+      // 목록 단계 사전 필터 — 읍·면·리 · 10평 미만 · 매매가 3억 초과 · 사용승인일 15년 미만 · 단독/다가구 위장·부분매매 요약 단서
+      const cands = [];
+      items.forEach(it => {
+        const r = auto25RowFromItem(it, gu.name, gu.sido || '서울');
+        if (!r) return;
+        if (auto25Map.has(r.articleNo)) return;
+        if (gapJeonseCache.has(r.articleNo)) return;
+        if (!prepareMetroFixedRow(r)) return;
+        r.metroFixed = true;
+        r.gapMode = true;
+        r.priceCapManwon = SEOUL_GAP_MAX_PRICE_MAN;
+        if (!gapPreFilterPass(r)) return;
+        if (r.type1 && type1CueTarget(r) && (type1FakeTextCue(r) || type1FakeStructural(r))) return;
+        cands.push(r);
+      });
+
+      // 후보별 상세 페이지(기전세금 실측) 확인 — 건당 0.25~0.45초
+      let checked = 0;
+      for (const c of cands) {
+        if (auto25Stop || mySession !== auto25Session) break;
+        const info = await lookupGapJeonse(c);
+        if (mySession !== auto25Session) return;
+        checked++;
+        if (cands.length) auto25CurRatio = checked / cands.length;
+        if (!info || !info.ok) { updateAuto25UI(); continue; }
+        if (!gapPasses(c.priceManwon, info.depositMan)) { updateAuto25UI(); continue; }
+        c.jeonseDepositMan = info.depositMan;
+        c.gapMan = gapManOf(c.priceManwon, info.depositMan);
+        c.jeonseSource = info.source;
+        auto25Map.set(c.articleNo, c);
+        rerenderAuto25();
+        updateAuto25UI();
+      }
+      if (auto25Stop || mySession !== auto25Session) break;
+      auto25CurRatio = 1;
+      lastCompleted = i;
+
+      // 구 이동 간 2~3초
+      await sleep(2000 + Math.random() * 1000);
+    }
+    if (mySession !== auto25Session) return;
+
+    const stoppedEarly = auto25Stop && auto25Progress.idx < units.length;
+    auto25Running = false;
+    auto25Stop = false;
+    auto25Progress.done = true;
+    auto25Progress.stopped = stoppedEarly;
+    auto25Resume = stoppedEarly
+      ? { program: 'seoulgap', region: 'seoulgap', nextIdx: Math.min(lastCompleted + 1, units.length - 1), total: units.length, progressLabel: SEOUL_GAP_NAME }
+      : null;
+    rerenderAuto25();
+    updateAuto25UI();
+  }
+
   function ensurePanelStyle() {
     if (document.getElementById('villa-panel-style')) return;
     const st = document.createElement('style');
@@ -3061,6 +3502,15 @@
 #custom-villa-panel tr.villa-row.selected { background:#eefbf3 !important; box-shadow:inset 3px 0 0 #03c75a; }
 #custom-villa-panel tr.villa-row.selected td { border-bottom-color:#d7f2e2; }
 #custom-villa-panel .v1f-badge { display:inline-block; margin-top:2px; padding:1px 5px; border-radius:5px; background:#fef3c7; border:1px solid #fde68a; color:#92400e; font-size:11.5px; font-weight:700; line-height:1.35; }
+#custom-villa-panel tr.villa-row.is-semi-500 { background:#fff8e1; box-shadow: inset 3px 0 0 #f59e0b; }
+#custom-villa-panel tr.villa-row.is-semi-500.alt { background:#fff4cc; }
+#custom-villa-panel tr.villa-row.is-semi-500:hover { background:#ffefc2 !important; }
+#custom-villa-panel tr.villa-row.is-semi-500.selected { background:#fff3c4 !important; box-shadow: inset 3px 0 0 #f59e0b; }
+#custom-villa-panel .semi-500-badge { display:inline-block; margin-top:2px; padding:1px 5px; border-radius:5px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-size:11px; font-weight:800; line-height:1.35; white-space:nowrap; }
+#custom-villa-panel .pg-dong { color:#1e3a8a; font-weight:800; }
+#custom-villa-panel .pg-chip { display:inline-block; margin-left:4px; padding:0 5px; border-radius:5px; font-size:10.5px; font-weight:800; line-height:1.55; vertical-align:1px; white-space:nowrap; }
+#custom-villa-panel .pg-top { background:#dbeafe; color:#1e3a8a; border:1px solid #93c5fd; }
+#custom-villa-panel .pg-mid { background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe; }
 #custom-villa-panel .gs-btn { background:#03c75a; color:#ffffff; border:none; border-radius:6px; padding:3px 10px; font-size:12px; font-weight:700; cursor:pointer; }
 #custom-villa-panel .gs-btn:hover { background:#02a84c; }
 #custom-villa-panel .gs-btn-err { background:#dc2626; }
@@ -3082,6 +3532,10 @@
 #custom-villa-panel .rh-wait { color:#0284c7; font-size:12px; font-weight:600; }
 #custom-villa-panel .rh-none { color:#8b95a1; font-size:12px; }
 #custom-villa-panel #villa-panel-resize-handle { position:absolute; right:4px; bottom:4px; width:14px; height:14px; cursor:nwse-resize; display:flex; align-items:flex-end; justify-content:flex-end; color:#b0b8c1; font-size:11px; line-height:1; }
+#custom-villa-panel .gp-deal { font-size:11.5px; font-weight:700; color:#111111; line-height:1.3; white-space:nowrap; }
+#custom-villa-panel .gp-jeonse { font-size:11.5px; font-weight:700; color:#0f766e; line-height:1.3; white-space:nowrap; }
+#custom-villa-panel .gp-gap { display:inline-block; margin-top:2px; padding:1px 6px; border-radius:999px; font-size:11.5px; font-weight:800; line-height:1.35; white-space:nowrap; background:#e8f9ef; color:#0f8f4d; border:1px solid #bfead1; }
+#custom-villa-panel .gp-gap-neg { background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; }
 `;
     document.head.appendChild(st);
   }
@@ -3333,7 +3787,8 @@
     const avgP = displayRows.length ? Math.round(sumP / displayRows.length) : 0;
     const isTypeMode = auto25Mode && (auto25Program === 'type3' || auto25Program === 'type1');
     const isType1Mode = auto25Mode && auto25Program === 'type1';
-    const panelTitle = isType1Mode ? TYPE1_NAME : (auto25Mode && auto25Program === 'type3' ? TYPE3_NAME : '매물 수집');
+    const isGapMode = auto25Mode && auto25Program === 'seoulgap';
+    const panelTitle = isGapMode ? SEOUL_GAP_NAME : (isType1Mode ? TYPE1_NAME : (auto25Mode && auto25Program === 'type3' ? TYPE3_NAME : '매물 수집'));
 
     ensurePanelStyle();
 
@@ -3373,9 +3828,12 @@
       ` : '';
 
       const v = getVirtualInfo(r);
-      const rowCls = ['villa-row', (i % 2 === 1 ? 'alt' : ''), (v.isVirtual1F ? 'v1f' : '')].filter(Boolean).join(' ');
+      const gradeTier = premiumGrade2026(r);
+      const semi500 = isSemi500Row(r);
+      const rowCls = ['villa-row', (i % 2 === 1 ? 'alt' : ''), (v.isVirtual1F ? 'v1f' : ''), (semi500 ? 'is-semi-500' : '')].filter(Boolean).join(' ');
       const tipBits = [];
       if (v.isVirtual1F && v.cues.length) tipBits.push(v.cues.join(', '));
+      if (semi500) tipBits.push(SEMI_500_TIP);
       if (r.articleNo) tipBits.push('클릭하면 새 탭에서 매물 상세가 열립니다');
       const titleAttr = tipBits.length
         ? ` title="${escHtml(tipBits.join(' · '))}"`
@@ -3386,10 +3844,10 @@
       return `
         ${groupHeaderHtml}
         <tr class="${rowCls}" data-idx="${i}"${titleAttr}>
-          <td class="c-dong">${escHtml(r.dongShort || r.dong)}${rowCore ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : ''}</td>
+          <td class="c-dong">${gradeTier ? `<span class="pg-dong">${escHtml(r.dongShort || r.dong)}</span>${premiumBadgeHtml(gradeTier, r)}` : escHtml(r.dongShort || r.dong)}${rowCore ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : ''}</td>
           <td class="c-num c-area"${areaTitleAttr}>${area.html}</td>
-          <td class="c-num c-pp"${r.type1 ? ` title="${escHtml('토지 평당가 · 매매가 ÷ 대지 평수' + (r.landShareNote ? ' (' + r.landShareNote + ')' : ''))}"` : ''}>${r.perPyeong.toLocaleString()}</td>
-          <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
+          <td class="c-num c-pp"${r.type1 ? ` title="${escHtml('토지 평당가 · 매매가 ÷ 대지 평수' + (r.landShareNote ? ' (' + r.landShareNote + ')' : ''))}"` : (semi500 ? ` title="${escHtml(SEMI_500_TIP)}"` : '')}>${r.perPyeong.toLocaleString()}${semi500 ? `<br><span class="semi-500-badge" title="${escHtml(SEMI_500_TIP)}">반지하 500↓</span>` : ''}</td>
+          <td class="c-num c-price">${isGapMode ? gapPriceCellHtml(r) : formatManwon(r.priceManwon)}</td>
           <td class="c-gongsi">${gongsiCellHtml(r)}</td>
           <td class="c-rh">${rhCellHtml(r)}</td>
           <td class="c-floor">${formatFloorCell(r)}</td>
@@ -3540,6 +3998,7 @@
   //  · 버튼 클릭 · Escape 키 · 패널 닫기(최소화) · window resize/scroll 때는 지연 없이 바로 숨긴다.
   const BTN_TIP_HIDE_DELAY_MS = 250;
   let btnTipHideTimer = null;
+  let btnTipHovering = false;   // 말풍선(#villa-btn-tooltip) 위에 마우스가 머무는 동안은 스크롤로 닫지 않는다
   function cancelBtnTipHide() {
     if (btnTipHideTimer) { clearTimeout(btnTipHideTimer); btnTipHideTimer = null; }
   }
@@ -3566,18 +4025,20 @@
     el.setAttribute('role', 'tooltip');
     el.style.cssText = `
       position: fixed; left: 0; top: 0; display: none; visibility: hidden;
-      z-index: 2147483647; box-sizing: border-box; max-width: 420px;
+      z-index: 2147483647; box-sizing: border-box; max-width: min(760px, 92vw);
       background: #ffffff; color: #222222; border: 1px solid #d5dae0; border-radius: 8px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); padding: 10px 12px;
-      font-size: 12px; line-height: 1.5; font-weight: 400; text-align: left; letter-spacing: 0;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); padding: 14px 16px;
+      font-size: 12.5px; line-height: 1.58; font-weight: 400; text-align: left; letter-spacing: 0;
       font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
       white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere;
       pointer-events: auto; user-select: none;
-      max-height: min(70vh, 520px); overflow-y: auto; overscroll-behavior: contain;
+      max-height: min(85vh, 680px); overflow-y: auto; overscroll-behavior: contain;
     `;
-    // 툴팁 위로 마우스가 들어오면 닫힘 예약 취소(유지), 툴팁에서 나가면 250ms 뒤 닫힘(버튼으로 돌아가면 취소)
-    el.addEventListener('mouseenter', cancelBtnTipHide);
-    el.addEventListener('mouseleave', scheduleBtnTipHide);
+    // 툴팁 위로 마우스가 들어오면 닫힘 예약 취소(유지) + btnTipHovering=true, 나가면 false 로 두고 250ms 뒤 닫힘(버튼으로 돌아가면 취소)
+    el.addEventListener('mouseenter', () => { btnTipHovering = true; cancelBtnTipHide(); });
+    el.addEventListener('mouseleave', () => { btnTipHovering = false; scheduleBtnTipHide(); });
+    // 툴팁 안 휠 스크롤이 뒤쪽 페이지로 새지 않게 한 번 더 막는다(overscroll-behavior:contain 과 함께)
+    el.addEventListener('wheel', (e) => { e.stopPropagation(); }, { passive: true });
     (document.body || document.documentElement).appendChild(el);
     return el;
   }
@@ -3590,10 +4051,10 @@
     const margin = 8, gap = 8;
     const r = anchor.getBoundingClientRect();
     const maxH = Math.max(120, vh - margin * 2);
-    const cssMaxH = 'min(70vh, 520px)';
+    const cssMaxH = 'min(85vh, 680px)';
     el.style.display = 'block';
     el.style.visibility = 'hidden';
-    el.style.maxWidth = '420px';
+    el.style.maxWidth = 'min(760px, 92vw)';
     el.style.maxHeight = cssMaxH;
     el.style.overflowY = 'auto';
     el.style.overscrollBehavior = 'contain';
@@ -3604,16 +4065,16 @@
     // 목표 높이: 버튼 위 공간에 들어가면 그 공간(버튼을 가리지 않게), 아니면 화면 높이 안(maxH)
     const aboveH = r.top - gap - margin;
     const fitH = (aboveH >= 420) ? Math.min(aboveH, maxH) : maxH;
-    // 내용이 목표 높이보다 길면 기본 폭 420px 에서 조금씩 넓혀 높이를 줄인다(최대 720px · 화면폭-24px)
+    // 내용이 목표 높이보다 길면 기본 폭(min(760px, 92vw))에서 화면 폭 안까지 넓혀 높이를 줄인다(최대 760px · 화면폭-24px)
     if (h > fitH) {
-      const wideMax = Math.min(720, Math.max(420, vw - 24));
+      const wideMax = Math.min(760, Math.max(420, vw - 24));
       for (let mw = 460; mw <= wideMax; mw += 40) {
         el.style.maxWidth = mw + 'px';
         h = el.offsetHeight;
         if (h <= fitH) break;
       }
     }
-    // max-height:min(70vh,520px) 안에서 넘치면 툴팁 자체가 스크롤된다(pointer-events:auto · overscroll-behavior:contain)
+    // max-height:min(85vh,680px) 안에서 넘치면 툴팁 자체가 스크롤된다(pointer-events:auto · overscroll-behavior:contain)
     if (h > maxH) {
       el.style.maxHeight = maxH + 'px';
       h = el.offsetHeight;
@@ -3647,6 +4108,7 @@
 
   function hideBtnTip() {
     cancelBtnTipHide();
+    btnTipHovering = false;
     const el = document.getElementById('villa-btn-tooltip');
     if (!el) return;
     el.style.display = 'none';
@@ -3670,8 +4132,26 @@
       }
     }, { passive: false });
   }
+  // 말풍선 내부 스크롤로는 닫지 않는다 — 캡처 단계 scroll 리스너가 #villa-btn-tooltip 자체의 스크롤 이벤트까지 잡아
+  // 말풍선을 닫아 버리던 버그 수정(2027-01-02 사용자: 버튼에 마우스 갖다대면 스크롤 내렸을 때 말풍선이 사라짐)
+  function btnTipIsInsideScroll(e, tipEl) {
+    if (!e || !tipEl) return false;
+    const t = e.target;
+    if (!t) return false;
+    if (t === tipEl) return true;
+    return !!(tipEl.contains && tipEl.contains(t));
+  }
+  function btnTipScrollShouldHide(e, tipEl, hovering) {
+    if (hovering) return false;                        // 말풍선 위에 마우스가 머무는 동안은 스크롤로 닫지 않는다
+    if (btnTipIsInsideScroll(e, tipEl)) return false;  // 말풍선 내부 스크롤 이벤트는 무조건 무시
+    return true;
+  }
   window.addEventListener('resize', hideBtnTip);
-  window.addEventListener('scroll', hideBtnTip, true);
+  window.addEventListener('scroll', (e) => {
+    const tipEl = document.getElementById('villa-btn-tooltip');
+    if (!btnTipScrollShouldHide(e, tipEl, btnTipHovering)) return;
+    hideBtnTip();
+  }, true);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'Esc') hideBtnTip(); });
 
   // 우하단 플로팅 버튼 영역 (유형 1·3 1줄 + 지역 자동 3개 1줄 = 버튼 5개 · 매물 수집 버튼은 뺐다)
@@ -3819,6 +4299,19 @@
       '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(서울급 핵심 동 화이트리스트 통과 동 · -30% 이하)로 보고 공시가·비율은 - · 1년 실거래 0건 동은 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · 표본 부족으로 -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -) · 실거래 표본이 3건 미만인 동은 1건 착시를 막기 위해 구 중간값 추정치로 안전 폴백(동 실거래 N건(표본 3건 미만) → 구 중간값 추정치 · -30% 문턱 없음) · 단독/다가구·전원주택·상가주택은 위장·부분매매 필터(유형1과 동일 4단계)를 통과한 매물만',
       ...btnTipColumns('gyeonggi'),
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환'
+    ].join('\n'),
+    seoulgap: [
+      '서울 갭 1억↓ — 서울 25개 구를 순서대로 돌며 매매가 3억 이하 · 전세가 승계된(전세 낀) 물건만 골라 갭(매매가 − 전세보증금) 1억 이하 매물을 한 표에 모읍니다. 서울 25개구 자동에서 매매가 상한과 선필터를 바꾼 파생 모드입니다.',
+      '■ 지역: 서울 25개구 (25개) — 종로구 · 중구 · 용산구 · 성동구 · 광진구 · 동대문구 · 중랑구 · 성북구 · 강북구 · 도봉구 · 노원구 · 은평구 · 서대문구 · 마포구 · 양천구 · 강서구 · 구로구 · 금천구 · 영등포구 · 동작구 · 관악구 · 서초구 · 강남구 · 송파구 · 강동구',
+      '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택 (서울 25개구 자동과 같은 유형)',
+      '■ 가격: 매매가 3억 원 이하 (dealPrice max 300,000,000원 · 네이버 요청 필터와 표 필터 양쪽에 적용)',
+      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 전세 승계 + 갭 1억 이하: 매물 상세 페이지의 기전세금(previousDeposit, 전세를 안고 매매하는 보증금)이 확인되는 물건만 남깁니다 — 월세·반전세(기월세 previousMonthlyRent 있음)는 뺌 · 빈집(공실·입주가능·즉시입주)처럼 전세 승계 문구가 없는 물건도 뺌 · 전세 승계 문구만 있고 보증금 금액이 확인되지 않는 물건도 뺌 · 갭 = 매매가 − 전세보증금 이 1억 원 이하인 물건만 (전세보증금이 매매가 이상인 무갭·역전세도 갭이 1억 이하면 포함)',
+      '■ 상세 확인: 후보 매물마다 상세 페이지(/articles/매물번호)를 열어 기전세금을 실측하므로 건당 0.25~0.45초씩 걸립니다 · 진행줄 N/25 OO구 · N건 · ■ 중지로 멈추면 ▶ 이어서로 그 구부터 이어서 조회',
+      '■ 시세·공시가 기준: 실거래추정 -30%↓ · 공시가 비율 130%↓ 선필터는 이 모드에서 걸지 않습니다 (매매가 3억 이하 · 전용 10평 이상 · 사용승인일 15년 이상 · 전세 승계 · 갭 1억 이하만 봅니다) · 공시가·비율 칸은 비워 두고(-), 원하면 패널 위 공시가 순차조회 버튼으로 조회합니다 · 위장·부분매매 필터(유형1과 동일 4단계)는 서울 25개구 자동과 똑같이 단독/다가구·전원주택·상가주택에 적용 · 표 가격 칸에 매매 · 전세 · 갭 배지(갭 8,500만)를 3줄로 표시',
+      ...btnTipColumns('seoul'),
+      '■ 정렬: 동네별 묶음 · 같은 동 안에서 갭(매매가 − 전세보증금) 오름차순 · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n')
   };
   // 왼쪽부터 서울 · 경기 · 인천 순으로 배치 (매물 수집 버튼은 뺐다 — 버튼 5개)
@@ -3838,5 +4331,21 @@
     attachBtnTip(b);
     regionBtnRow.appendChild(b);
   });
+  // 6번째 버튼 — 서울 갭 1억↓ (서울 25개구 파생 모드 · 매매가 3억 이하 · 전세 승계 · 갭 1억 이하)
+  (function () {
+    const b = document.createElement('button');
+    b.id = 'custom-villa-gap';
+    b.type = 'button';
+    b.textContent = SEOUL_GAP_NAME;
+    b.setAttribute('data-villa-tip', AUTO25_BTN_TITLES.seoulgap);   // title 속성 없음 — 커스텀 툴팁(data-villa-tip)만 사용
+    b.style.cssText = `
+      background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
+      padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
+    `;
+    b.onclick = () => runSeoulGap();
+    attachBtnTip(b);
+    regionBtnRow.appendChild(b);
+  })();
 
 })();
