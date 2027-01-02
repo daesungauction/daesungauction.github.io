@@ -1253,6 +1253,83 @@
     return bench;
   }
 
+  // ── 무딱지 + 층 3단 분리(B 반지하 / 1F 1층 / G 2층+) ───────────────────
+  //  · rh_estimate.json 은 재개발·모아타운 구역(지번 본번 일치) 거래를 뺀 '무딱지' 기준으로 집계되고,
+  //    각 버킷에 층별 키(band|age|B/1F/G · band|B/1F/G)가 함께 들어 있다.
+  //  · 반지하·1층 전용 버킷이 없으면 2층+ 기준값 × (1 − floorAdj)(구 → 시도 → 전국 기본값)로 보정한다.
+  const RH_FLOOR_LABEL = { B: '반지하', '1F': '1층', G: '2층+' };
+  const RH_FLOOR_ADJ_DEFAULT = { B: 0.28, '1F': 0.22 };   // floorAdj 데이터가 없는 구버전·합성 데이터용 전국 기본값
+
+  function rhIsMetroSido(sido) {
+    if (typeof METRO_SIDO !== 'undefined' && METRO_SIDO && typeof METRO_SIDO.has === 'function') return METRO_SIDO.has(sido);
+    return sido === '서울' || sido === '인천' || sido === '경기';
+  }
+
+  // 매물 층 분류 — isSemiBasementRow(반지하·지층·저/N층 반지하 우선 · '반지하 아님' 제외) → B
+  //  · 1층(층 표기 '1/N층' 또는 설명 '실1층'·'사실상 1층') → 1F · 그 외(2층 이상·층 미상) → G
+  function rhFloorClass(r) {
+    if (!r) return 'G';
+    if (typeof isSemiBasementRow === 'function') {
+      try { if (isSemiBasementRow(r)) return 'B'; } catch (e) { /* 슬라이스 테스트 환경 — 아래 간이 판정 */ }
+    } else {
+      // isSemiBasementRow 를 함께 싣지 않은 테스트 슬라이스용 간이 판정(같은 규칙)
+      const rt = String(r.realEstateType || '').toUpperCase();
+      const villa = (rt === 'A05' || rt === 'A06' || rt === 'A07' || rt === 'C02') && !r.type1;
+      if (villa) {
+        const f0 = String(r.floor || '').replace(/\s+/g, '');
+        const txt0 = `${r.text || ''} ${r.featureDesc || ''} ${r.articleName || ''}`;
+        const NEG = '(?:반\\s*지\\s*하|공부\\s*반\\s*지|지\\s*하\\s*층|지\\s*층|지\\s*하)\\s*(?:은|는|이|가|도)?\\s*(?:아님|아닙니다|아니|아니라|아니다|아닌|없음|없다|제외|빼고|[xX×])';
+        const neg = new RegExp(NEG).test(txt0);
+        const underFloor = /^(?:B|b|지하|지층|지|반지하|비|－|-|−)/.test(f0) || /^(?:저|저층|하층|아래층)(?:\/|$)/.test(f0);
+        const underCue = /반\s*지\s*하|공부\s*반\s*지|지\s*하\s*층|지\s*층|(?:^|[^가-힣A-Za-z])B\s*1\s*(?:층|\/|호)/i.test(txt0);
+        if ((underFloor || underCue) && !neg) return 'B';
+      }
+    }
+    let spec = null;
+    if (typeof parseFloorSpec === 'function') {
+      try { spec = parseFloorSpec(r.floor || ''); } catch (e) { spec = null; }
+    }
+    const f1 = String(r.floor || '').replace(/\s+/g, '');
+    const ground1 = spec ? (spec.kind === 'ground' && spec.num === 1) : /^1(?:\/|층|$)/.test(f1);
+    if (ground1) return '1F';
+    const text = `${r.text || ''} ${r.featureDesc || ''} ${r.articleName || ''}`;
+    if (/(?:^|[^0-9가-힣A-Za-z])실\s*1\s*층/.test(text) || /사실상\s*(?:1\s*층|일\s*층|지상)/.test(text)) return '1F';
+    return 'G';
+  }
+
+  // 할인율 보정 계수 조회 — 구(수도권 구군 / 지방 시도|구군) → 시도 → 전국 기본값
+  function rhFloorAdjFor(sido, gu, fc) {
+    if (fc !== 'B' && fc !== '1F') return null;
+    const fa = (rhData && rhData.floorAdj) ? rhData.floorAdj : null;
+    const guKey = rhIsMetroSido(sido) ? gu : (sido + '|' + gu);
+    if (fa) {
+      const g = fa.byGu && fa.byGu[guKey];
+      if (g && typeof g[fc] === 'number' && isFinite(g[fc])) return { rate: g[fc], source: 'gu', label: gu, pairs: (fc === 'B' ? g.pairsB : g.pairs1F) || 0 };
+      const s = fa.bySido && fa.bySido[sido];
+      if (s && typeof s[fc] === 'number' && isFinite(s[fc])) return { rate: s[fc], source: 'sido', label: sido, pairs: (fc === 'B' ? s.pairsB : s.pairs1F) || 0 };
+      const d = fa.default || RH_FLOOR_ADJ_DEFAULT;
+      if (typeof d[fc] === 'number' && isFinite(d[fc])) return { rate: d[fc], source: 'default', label: '전국 기본', pairs: 0 };
+    }
+    return { rate: RH_FLOOR_ADJ_DEFAULT[fc], source: 'default', label: '전국 기본', pairs: 0 };
+  }
+
+  // 2층+ 기준 버킷에 (1 − floorAdj)를 곱한 새 버킷 — n·구간(p25~p75)도 같은 비율로 스케일
+  function rhScaleBucketFloorAdj(baseBucket, fc, sido, gu) {
+    const adj = rhFloorAdjFor(sido, gu, fc);
+    if (!adj) return null;
+    const rate = Math.max(0, Math.min(0.6, Number(adj.rate) || 0));
+    const mul = 1 - rate;
+    const med = Number(baseBucket.med) || 0;
+    const p25 = baseBucket.p25 != null ? Number(baseBucket.p25) : med;
+    const p75 = baseBucket.p75 != null ? Number(baseBucket.p75) : med;
+    return {
+      bucket: Object.assign({}, baseBucket, { med: Math.round(med * mul), p25: Math.round(p25 * mul), p75: Math.round(p75 * mul) }),
+      floorAdjApplied: Object.assign({ floor: fc }, adj),
+      floorAdjRate: rate,
+      floorAdjBaseMed: Math.round(med)
+    };
+  }
+
   // 실거래 추정 기준 버킷: 동네 × 면적대 × 연식대(표본 n≥3) → 면적대 → 동네 전체 순.
   //  · 5년 보충(y5:true) 동은 반환값에 y5:true · win:'5y' 를 붙여 툴팁에 '5년 실거래 기준' 을 적는다.
   //  · 지방 ⭐ 핵심지 동이 1년·5년 모두 기준값이 없으면(0건 · 표본 3건 미만) 같은 시군구 동 중간값(rhGuBench · fallback:'gu')으로 폴백한다.
@@ -1279,33 +1356,119 @@
     const rec = rhData.data[key];
     const localCore = !!sido && !METRO_SIDO.has(sido) && !!coreDong;
     const metroRow = !!sido && METRO_SIDO.has(sido);   // 수도권 3개 버튼: 5년도 0건(또는 표본 3건 미만)인 동도 구 중간값 폴백
+    const fc = rhFloorClass(r);
+    const floorMeta = { floorClass: fc, floorLabel: RH_FLOOR_LABEL[fc] };
+    const y5Meta = rec && rec.y5 ? { y5: true, win: '5y' } : {};
+    const zoneMeta = rec && rec.zoneFallback ? { zoneFallback: true } : {};
+
+    function withFloorAdj(base, baseBucket) {
+      const scaled = rhScaleBucketFloorAdj(baseBucket, fc, sido, gu);
+      if (!scaled) return Object.assign(base, floorMeta, y5Meta, zoneMeta);
+      return Object.assign(base, floorMeta, y5Meta, zoneMeta, scaled, { floorKey: base.floorKey || 'legacy' });
+    }
+
     if (!rec) {
       if (localCore || metroRow) {
         const gb = rhGuBench(r, gu);
-        if (gb) return { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu' };
+        if (gb) {
+          const out = { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu', floorKey: 'gu' };
+          return fc === 'G' ? Object.assign(out, floorMeta) : withFloorAdj(out, gb);
+        }
       }
       return null;
     }
     const band = rhAreaBand(r.sqm);
     const age = rhAgeBand(r.yearBuilt);
-    const tries = [];
-    if (band && age) tries.push({ key: band + '|' + age, kind: 'precise', band, age });
-    if (band) tries.push({ key: band, kind: 'area', band, age: '' });
-    tries.push({ key: 'all', kind: 'all', band: '', age: '' });
-    for (const t of tries) {
-      const b = rec[t.key];
-      if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu }, t, rec.y5 ? { y5: true, win: '5y' } : {});
+
+    function legacyPick() {
+      const tries = [];
+      if (band && age) tries.push({ key: band + '|' + age, kind: 'precise', band, age });
+      if (band) tries.push({ key: band, kind: 'area', band, age: '' });
+      tries.push({ key: 'all', kind: 'all', band: '', age: '' });
+      for (const t of tries) {
+        const b = rec[t.key];
+        if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu }, t);
+      }
+      return null;
     }
-    if (localCore || metroRow) {
+    function pickG() {
+      const tries = [];
+      if (band && age) tries.push({ key: band + '|' + age + '|G', kind: 'floor', band, age, floorKey: 'age' });
+      if (band) tries.push({ key: band + '|G', kind: 'floorArea', band, age: '', floorKey: 'area' });
+      for (const t of tries) {
+        const b = rec[t.key];
+        if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu, floorBucket: true }, t);
+      }
+      const lg = legacyPick();
+      return lg ? Object.assign(lg, { floorKey: 'legacy' }) : null;
+    }
+    function pickFloorDirect(fcx) {
+      const tries = [];
+      if (band && age) tries.push({ key: band + '|' + age + '|' + fcx, kind: 'floor', band, age, floorKey: 'age' });
+      if (band) tries.push({ key: band + '|' + fcx, kind: 'floorArea', band, age: '', floorKey: 'area' });
+      for (const t of tries) {
+        const b = rec[t.key];
+        if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu, floorBucket: true }, t);
+      }
+      if (band && age) {
+        const keyB = band + '|' + age + '|' + fcx;
+        const b = rec[keyB];
+        if (b && b.n >= 1 && b.med > 0) {
+          return Object.assign({ bucket: b, dong, gu, floorBucket: true, floorLowSample: true },
+            { key: keyB, kind: 'floor', band, age, floorKey: 'age' });
+        }
+      }
+      return null;
+    }
+
+    // 2층 이상·층 미상 → G 우선 → 기존(층 혼합) 버킷 → 없으면 구 중간값 폴백
+    if (fc === 'G') {
+      const g = pickG();
+      if (g) return Object.assign(g, floorMeta, y5Meta, zoneMeta);
+    } else {
+      // 반지하(B)·1층(1F) → 전용 버킷 우선(n≥3 → n=1~2 참고) · 과대 역전 상한 · 없으면 G 기준 × (1 − floorAdj)
+      const direct = pickFloorDirect(fc);
+      if (direct) {
+        const caps = [];
+        const gBase = pickG();
+        if (gBase && gBase.bucket && Number(gBase.bucket.med) > 0) caps.push(Number(gBase.bucket.med));
+        if (band && age) {
+          const ba = rec[band + '|' + age];
+          if (ba && ba.n >= 3 && ba.med > 0) caps.push(Number(ba.med));
+          const gba = rec[band + '|' + age + '|G'];
+          if (gba && gba.n >= 3 && gba.med > 0) caps.push(Number(gba.med));
+        }
+        if (caps.length) {
+          const capMed = Math.min.apply(null, caps);
+          if (Number(direct.bucket.med) > capMed) {
+            direct.bucket = Object.assign({}, direct.bucket, {
+              med: capMed,
+              p25: Math.min(Number(direct.bucket.p25) || capMed, capMed),
+              p75: Math.min(Number(direct.bucket.p75) || capMed, capMed)
+            });
+            direct.floorCapped = true;
+            direct.floorCapMed = capMed;
+          }
+        }
+        return Object.assign(direct, floorMeta, y5Meta, zoneMeta);
+      }
+    }
+
+    // 기준(G 또는 기존 혼합) 버킷 — 없으면 구 중간값 폴백 → 그래도 없으면 표본 부족
+    let base = pickG();
+    if (!base && (localCore || metroRow)) {
       const gb = rhGuBench(r, gu);
       if (gb) {
         const dongN = rec.all ? (Number(rec.all.n) || 0) : 0;
-        const out = { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu' };
+        const out = { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu', floorKey: 'gu' };
         if (dongN > 0 && dongN < 3) { out.lowSample = true; out.dongN = dongN; }   // n=1·2건 착시 방지 — 구 중간값 추정치로 안전 폴백
-        return out;
+        base = out;
       }
     }
-    return { insufficient: true, dong, gu };
+    if (!base) return Object.assign({ insufficient: true, dong, gu }, floorMeta);
+    if (fc === 'G') return Object.assign(base, floorMeta, y5Meta, zoneMeta);
+    // B·1F 인데 전용 버킷이 없으면 G 기준 × (1 − floorAdj.B / floorAdj.1F)
+    return withFloorAdj(base, base.bucket);
   }
 
   function rhFormatEok(manwon) {
@@ -1893,7 +2056,8 @@
   function rhHeaderTitle() {
     const monthsTxt = rhData ? rhMonthsText(rhData.months) : '';
     const base = '국토부 연립·다세대 매매 실거래가(중개거래만 · 해제 뺌) 최근 12개월 중간값 기준 추정가 · 호가 ÷ 추정가'
-      + (monthsTxt ? ` (${monthsTxt})` : '');
+      + (monthsTxt ? ` (${monthsTxt})` : '')
+      + ' · 무딱지 기준(재개발·모아타운 구역 지번 거래 뺌) · 층 3단 분리(반지하/1층/2층+) · 반지하·1층 전용 표본 부족 시 구·시도 할인율 보정';
     if (typeof auto25Program !== 'undefined' && auto25Program === 'type3') {
       return base + ' · ⭐ 핵심지 동 1년 0건은 5년 실거래 기준(2022~2026)으로 보충 · 5년도 0건인 ⭐ 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -)';
     }
@@ -1936,7 +2100,7 @@
     const e = rhEstimateFor(r);
     if (!e || e.insufficient) {
       const sidoNo = rhSidoNorm((r && r.sido) || '');
-      const localCoreNo = !!(r && r.sido && (METRO_SIDO.has(sidoNo) || (!METRO_SIDO.has(sidoNo) && coreDongOfRow(r))));
+      const localCoreNo = !!(r && r.sido && (rhIsMetroSido(sidoNo) || (!rhIsMetroSido(sidoNo) && coreDongOfRow(r))));
       const noneTip = localCoreNo ? '동 5년 0건 → 구 중간값도 없어 실거래추정 -' : '실거래 표본 부족';
       return `<span class="rh-none" title="${escHtml(noneTip)}">-</span>`;
     }
@@ -1946,17 +2110,31 @@
     const d = rhDiffInfo(r.priceManwon, est);
     if (!d) return `<span class="rh-none" title="실거래 표본 부족">-</span>`;
     const monthsTxt = rhMonthsText(rhData.months);
-    const what = e.kind === 'precise'
-      ? `${RH_AREA_LABEL[e.band]}·${RH_AGE_LABEL[e.age]}`
-      : (e.kind === 'area' ? RH_AREA_LABEL[e.band] : '동네 전체');
+    const fcLabel = e.floorLabel || RH_FLOOR_LABEL[e.floorClass] || '';
+    let what;
+    if (e.kind === 'precise' || e.kind === 'floor') what = `${RH_AREA_LABEL[e.band]}·${RH_AGE_LABEL[e.age]}`;
+    else if (e.kind === 'area' || e.kind === 'floorArea') what = RH_AREA_LABEL[e.band];
+    else what = '동네 전체';
+    const fmtM = (v) => Math.round(Number(v) || 0).toLocaleString();
+    const rngTxt = (b.p25 != null && b.p75 != null) ? ` (p25 ${fmtM(b.p25)}~p75 ${fmtM(b.p75)}만)` : '';
+    const head = (e.y5 ? '5년 실거래 기준 (2022.01~2026.12 · 1년 0건 동 보충) · ' : '') + '무딱지 기준';
+    const zoneTxt = e.zoneFallback ? ' · 구역 빼면 0건 → 전체 거래 폴백' : '';
+    const adjPct = e.floorAdjApplied ? Math.round((Number(e.floorAdjRate) || 0) * 1000) / 10 : 0;
+    const adjSrc = e.floorAdjApplied
+      ? (e.floorAdjApplied.source === 'gu' ? `구 ${e.floorAdjApplied.label} 중간값(표본 ${e.floorAdjApplied.pairs}쌍)`
+        : (e.floorAdjApplied.source === 'sido' ? `시도 ${e.floorAdjApplied.label} 중간값(표본 ${e.floorAdjApplied.pairs}쌍)` : '전국 기본값'))
+      : '';
     let tip;
     if (e.fallback === 'gu') {
       const why = e.lowSample ? `동 실거래 ${e.dongN}건(표본 3건 미만)` : '동 5년 0건';
-      tip = `${e.dong} · ${why} → 구 중간값 추정치 · ${e.gu} 동 ${b.n}곳 연립·다세대 평당가 중간값 ${Math.round(b.med).toLocaleString()}만 (읍·면·리 뺌 · ${b.allN}건) · 표본 부족으로 -30% 문턱 없이 통과`;
-    } else if (e.y5) {
-      tip = `5년 실거래 기준 (2022.01~2026.12 · 1년 0건 동 보충) · ${e.dong} · ${what} 실거래 ${b.n}건 중간값 기준 · 평당 ${Math.round(b.med).toLocaleString()}만${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}`;
+      tip = `${head} · ${e.dong} · ${why} → 구 중간값 추정치 · ${e.gu} 동 ${b.n}곳 연립·다세대 평당가 중간값 ${fmtM(b.med)}만${rngTxt} (읍·면·리 뺌 · ${b.allN}건) · 표본 부족으로 -30% 문턱 없이 통과`;
+      if (fcLabel) tip += ` · ${fcLabel}${e.floorAdjApplied ? ` · 할인율 보정 ${adjPct}% 적용 (${adjSrc})` : ''}`;
+    } else if (e.floorAdjApplied) {
+      tip = `${head} · ${e.dong} · ${what} ${fcLabel} 실거래 없음 → 2층+ 기준 평당 ${fmtM(e.floorAdjBaseMed)}만 × (1 − ${adjPct}%) = 평당 ${fmtM(b.med)}만 · 할인율 보정 ${adjPct}% 적용 (${adjSrc}) · 기준 표본 ${b.n}건${rngTxt}${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}${zoneTxt}`;
     } else {
-      tip = `${e.dong} · ${what} 실거래 ${b.n}건 중간값 기준 · 평당 ${Math.round(b.med).toLocaleString()}만${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}`;
+      const lowTxt = e.floorLowSample ? ` (표본 ${b.n}건 참고 — 3건 미만)` : '';
+      tip = `${head} · ${e.dong} · ${what} ${fcLabel} 실거래 ${b.n}건 중간값 기준${lowTxt} · 평당 ${fmtM(b.med)}만${rngTxt}${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}${zoneTxt}`;
+      if (e.floorCapped) tip += ` · ${fcLabel} 값이 2층+ 기준보다 높아 상한 적용(${fmtM(e.floorCapMed)}만)`;
     }
     return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">${escHtml(rhFormatEok(est))}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
   }
