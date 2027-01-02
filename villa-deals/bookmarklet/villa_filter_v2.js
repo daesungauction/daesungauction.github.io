@@ -180,9 +180,10 @@
   //  빌라(연립·다세대·도생·빌라) A05·A06·A07·C02 / 재개발 F01 / 단독/다가구 C03 / 전원주택 C04 / 상가주택 D05
   const METRO_FIXED_TYPES = ['A05', 'A06', 'A07', 'C02', 'F01', 'C03', 'C04', 'D05'];
   const METRO_LAND_TYPES = ['C03', 'C04', 'D05', 'F01'];   // 토지 평당가 기준으로 보는 유형(단독/다가구·전원주택·상가주택·재개발)
-  const METRO_FIXED_PRICE_WON = 110000000;                 // 매매가 1억 1,000만 원 이하
-  const METRO_MIN_APPROVAL_ELAPSED_YEAR = 15;              // 사용승인일 15년 이상 (API approvalElapsedYear min 15 · 2027년 기준 2012년 이하 준공)
-  const PRICE_CAP_METRO_WON = 110000000;              // 수도권 1억 1,000만 이하
+  const METRO_FIXED_MAX_PRICE_MAN = 15000;                 // 매매가 1억 5,000만 원 이하 (2027-01-02 사용자: "가격 1.5로 바꿔봐")
+  const METRO_FIXED_PRICE_WON = METRO_FIXED_MAX_PRICE_MAN * 10000;   // 150,000,000원
+  // 사용승인일(연식) 제한 없음 — 2027-01-02 사용자: "15년 제한 풀자. 어차피 안나올것 같은데" (연식 표시는 그대로)
+  const PRICE_CAP_METRO_WON = 110000000;              // 수도권 1억 1,000만 이하 (유형1·3 전용 — 비수도권만 순회하므로 서울·경기·인천 3개 버튼 상한과 무관)
   const PRICE_CAP_LOCAL_WON = 220000000;              // 비수도권 2억 2,000만 이하
   const TYPE1_MIN_LAND_MED = 700;                     // 동별 토지 평당가 중간값 700만 초과 지역만
   const TYPE1_MIN_DISCOUNT = -30;                     // 토지 평당가 중간값 대비 -30% 이하
@@ -331,7 +332,7 @@
 
 
   // ── 서울 갭 1억↓ (6번째 버튼 · 2027-01-02 사용자 확정: "서울 25개구 자동에서 비롯해서 버튼 하나 더 · 매매가 3억 이하 · 전세 껴있는 물건만 · 갭 1억까지") ──
-  //  · 서울 25개구 자동과 같은 서울 25개구 · 매매 · 유형 8종 · 사용승인일 15년 이상 · 전용 10평 이상 · 읍·면·리 뺌 · 역세권/재개발 1km · 위장/부분매매 필터
+  //  · 서울 25개구 자동과 같은 서울 25개구 · 매매 · 유형 8종 · 전용 10평 이상 · 읍·면·리 뺌 · 역세권/재개발 1km · 위장/부분매매 필터 (연식 제한 없음)
   //  · 매매가 상한은 3억 이하(dealPrice max 300,000,000원) — 네이버 요청 필터와 클라이언트 필터 양쪽에 건다
   //  · 실거래추정 -30%↓ · 공시가 비율 130%↓ 선필터는 이 모드에서 걸지 않는다 (전세 승계 + 갭 1억 이하만 본다)
   const SEOUL_GAP_NAME = '서울 갭 1억↓';
@@ -782,13 +783,19 @@
     return { isVirtual1F: r.isVirtual1F, tag: r.virtual1FTag || '', cues: r.virtual1FCues || [] };
   }
 
-  // ── 반지하·지층 + 평당가 500만 원 이하 강조 (빌라류 A05·A06·A07·C02 전용 · 2027-01-02 사용자: "강조좀 넣어줘. 반지하층이면 평당가 500 이하." / "빌라만 말하는거야 맞지?") ──
-  //  · 대상 유형: 빌라류(연립 A05 · 다세대 A06 · 도시형생활주택 A07 · 빌라 C02)만 — 단독/다가구(C03)·전원주택(C04)·상가주택(D05)·재개발(F01) 등 토지 기준(type1) 행은 강조하지 않는다
+  // ── 강조 배지 3종 통일 (2027-01-02 사용자: "행을 강조해줘. 보기좋게. / 일단 공시가가 130% 이하이면 강조. / 위치가 좋으면 강조." · "반지하 500 이하도 강조. 평당가." · "색은 통일." · "서울이랑 비슷한 급지만 경기도 인천도 통일" · "행 색깔 그건 빼자 / 걍 강조니까 괜찬ㄹ을듯") ──
+  //  ① isGongsi130: 실조회 공시가 비율(gongsiRatio) 존재 + 130% 이하 → 공시가·비율 칸에 `130↓` 배지 + 같은 톤 비율 칩
+  //  ② isPrimeArea: 2026 급지표 최상급/상급 지역(premiumGrade2026) → `동` 칸 배지(최상급/상급 · 숫자 없음) 유지
+  //  ③ isSemi500: 반지하·지층 + 평당가 500만 원 이하 — 서울 전체 + 경기·인천 서울급 핵심 동 화이트리스트(GYEONGGI_CORE_DONGS 139곳 · INCHEON_CORE_DONGS 27곳 = 166곳 · isMetroCoreDong) 빌라류(A05·A06·A07·C02)만 → 평당가 칸에 `반지하 500↓` 배지
+  //  · 행 전체 배경색·왼쪽 강조 바는 넣지 않는다 (일반 흰색/기본 hover 행 유지 · 2027-01-02 사용자 확정) — 각 칸의 배지·글씨 강조만, 색은 통일된 앰버 톤(배경 #fef3c7 · 테두리 #f59e0b · 글자 #92400e)
+  //  · 조건이 2~3개 겹쳐도 배지는 각 칸에 모두 표시
   //  · 반지하·지층 판정: 층 표기 B1/N층·지하·지층·반지하(parseFloorSpec kind 'under') 또는 기존 저/N층 반지하 우선 규칙(kind 'band' low) ·
   //    설명 글에 지하 단서(hasUndergroundCue)가 있어도 해당 — 단 설명에 '반지하 아님 · 1층 · 지상' 같은 명시적 부정(hasExplicitNotUnder)이 있으면 지상층으로 본다
-  //  · 평당가(r.perPyeong, 만 원/평) <= 500 이면 행 배경(#fff8e1) + 왼쪽 강조 바 + `반지하 500↓` 배지
   const SEMI_500_MAX_PYEONG_PRICE = 500;
-  const SEMI_500_TIP = '반지하(지층·저층) + 평당가 500만 원 이하 강조 표시';
+  const SEMI_500_TIP = '서울·경기·인천 핵심 동 빌라 반지하(지층·저층) + 평당가 500만 원 이하 강조 표시';
+  const GONGSI_130_MAX_RATIO = 130;
+  const GONGSI_130_TIP = '공시가 비율 130% 이하 강조 표시';
+  const PRIME_AREA_TIP = '2026 급지표 최상급·상급 지역 강조 표시';
 
   // 반지하·지층 매물인가 — 빌라류(A05·A06·A07·C02)만 true (type1 / 토지 기준 행은 false)
   function isSemiBasementRow(r) {
@@ -805,12 +812,69 @@
     return hasUndergroundCue(text);
   }
 
-  // 반지하·지층 + 평당가 500만 원 이하 강조 대상인가
+  // 반지하 500↓ 강조 지역 — 서울 전체 + 경기·인천 서울급 핵심 동 화이트리스트(166곳)만. 지방(유형1·3)·경기·인천 비핵심 동은 false
+  function isSemi500AreaPass(r) {
+    const sido = sidoShort(r && r.sido || '');
+    if (sido === '서울') return true;
+    if (sido === '경기' || sido === '인천') return isMetroCoreDong(r);
+    return false;
+  }
+
+  // 반지하·지층 + 평당가 500만 원 이하 강조 대상인가 (서울·경기·인천 핵심 동 빌라류만)
   function isSemi500Row(r) {
+    if (!r) return false;
+    if (!isSemi500AreaPass(r)) return false;
     if (!isSemiBasementRow(r)) return false;
-    const pp = Number(r && r.perPyeong);
+    const pp = Number(r.perPyeong);
     if (!Number.isFinite(pp) || pp <= 0) return false;
     return pp <= SEMI_500_MAX_PYEONG_PRICE;
+  }
+
+  // 공시가 비율(호가 ÷ 공시가 × 100) — 저장된 gongsiRatio 또는 실조회 캐시(gongsiCache done)에서. 없으면 0
+  function gongsiRatioOf(r) {
+    if (!r) return 0;
+    const direct = Number(r.gongsiRatio);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const g = r.articleNo ? gongsiCache.get(r.articleNo) : null;
+    if (!g || g.status !== 'done' || !(g.price > 0)) return 0;
+    const ratio = Number(r.priceManwon) / Number(g.price) * 100;
+    return Number.isFinite(ratio) && ratio > 0 ? ratio : 0;
+  }
+
+  // 강조 ① 실조회 공시가 비율이 존재하고 130% 이하인가
+  function isGongsi130(r) {
+    const ratio = gongsiRatioOf(r);
+    return ratio > 0 && ratio <= GONGSI_130_MAX_RATIO;
+  }
+
+  // 강조 ② 2026 급지표 최상급/상급 지역(위치가 좋은 동)인가
+  function isPrimeArea(r) {
+    return !!premiumGrade2026(r);
+  }
+
+  // 강조 ON/OFF — 세 조건 중 하나라도 해당하면 true (행 배경은 칠하지 않고 칸별 배지만)
+  function isHighlightRow(r) {
+    return isGongsi130(r) || isPrimeArea(r) || isSemi500Row(r);
+  }
+
+  // 행 툴팁 문구 — 강조 사유 + 실1층 단서 + 클릭 안내
+  function highlightTitleBits(r) {
+    const v = getVirtualInfo(r);
+    const bits = [];
+    if (v.isVirtual1F && v.cues.length) bits.push(v.cues.join(', '));
+    if (isGongsi130(r)) bits.push(GONGSI_130_TIP);
+    if (isPrimeArea(r)) bits.push(PRIME_AREA_TIP);
+    if (isSemi500Row(r)) bits.push(SEMI_500_TIP);
+    if (r.articleNo) bits.push('클릭하면 새 탭에서 매물 상세가 열립니다');
+    return bits;
+  }
+
+  // 행 툴팁을 현재 데이터 기준으로 다시 맞춘다 (공시가 조회 완료·태그 갱신 때 호출 — 행 배경 강조 없음)
+  function refreshRowTip(tr, r) {
+    if (!tr || !r) return;
+    const bits = highlightTitleBits(r);
+    if (bits.length) tr.title = bits.join(' · ');
+    else tr.removeAttribute('title');
   }
 
   function formatGongsiManwon(val) {
@@ -865,9 +929,12 @@
       return `<span class="gs-none" title="${escHtml(g.reason || '공시가 정보 없음')}">공시가 없음</span>`;
     }
     const amount = `${g.prefix || ''}${formatGongsiManwon(g.price)}`;
+    const ratioNum = ratioValue(r.priceManwon, g.price);
     const ratio = ratioTextOf(r.priceManwon, g.price);
-    const cls = ratioClassOf(r.priceManwon, g.price);
-    return `<div class="gs-amount">${escHtml(amount)}</div><div class="gs-ratio ${cls}" title="${escHtml(g.basis || '')}">${ratio}</div>`;
+    const is130 = ratioNum > 0 && ratioNum <= GONGSI_130_MAX_RATIO;
+    const cls = is130 ? 'gs-ratio-130' : ratioClassOf(r.priceManwon, g.price);
+    const badge130 = is130 ? `<span class="gs-130-badge" title="${escHtml(GONGSI_130_TIP)}">130↓</span>` : '';
+    return `<div class="gs-amount">${escHtml(amount)}</div><div class="gs-ratio ${cls}" title="${escHtml(g.basis || '')}">${ratio}</div>${badge130}`;
   }
 
   // ── 실거래 추정가 ────────────────────────────────────────
@@ -1324,16 +1391,6 @@
     return 0;
   }
 
-  // 사용승인일 15년 이상인지 — 현재연도 - 준공연도 >= 15 (2027년에는 2012년 이하 준공)
-  // 연식을 알 수 없는 행(연식 '-')은 15년 이상을 확인할 수 없으므로 통과하지 않는다.
-  function rowAge15Pass(r) {
-    if (!r) return false;
-    const y = rowFullYearBuilt(r);
-    if (y > 0) return (new Date().getFullYear() - y) >= 15;
-    const a = Number(r.approvalElapsedYear);
-    return r.approvalElapsedYear != null && Number.isFinite(a) && a >= 15;
-  }
-
   // 단독·다가구·전원주택·상가주택·재개발 매물의 대지(대지지분) 계산.
   //  · 전유부(전용면적 exclusiveSpace)가 따로 오면 → 대지 × 전유부 ÷ 연면적 = 우리 대지지분으로 계산(전체 대지면적을 쓰지 않는다)
   //  · 층(B1·3층 등) 매매이거나, 다층 건물(2층↑)인데 연면적이 대지보다 작으면(1개 층 수준) → 부분/호실 매매로 보고 표시하지 않는다
@@ -1417,7 +1474,7 @@
   // 자동 순회 3개 모드(서울·경기·인천) 전용 사전 필터 — 표에 넣고 공시가를 조회하기 전에 여기서 먼저 거른다.
   //  · 읍·면·리 법정동 매물
   //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
-  //  · 수도권 3개 버튼 고정 행(r.metroFixed): 사용승인일 15년 이상(2012년 이하 준공)만 — 연식 '-'는 통과 못 함
+  //  · 연식(사용승인일) 제한 없음 — 2027-01-02 사용자 확정으로 해제 (연식 표시는 그대로)
   //  · 경기·인천: 서울급 핵심 동 화이트리스트(isMetroCoreDong · 시군구+법정동 쌍 · 경기 139곳·인천 27곳 = 166곳) 통과한 동만 — 빌라류·단독/다가구·전원주택·상가주택·재개발 모두
   //  · 토지 기준 행(r.type1: 단독/다가구·전원주택·상가주택·재개발)은 동네 토지 평당가 기준(type1PreFilterPass)
   //  · 빌라류는 실거래추정가 대비 AUTO25_MIN_RH_DISCOUNT(-30%) 보다 덜 싼 매물(표시 비율 > -30.0%) 또는 실거래추정가 없음(표본 부족 '-')
@@ -1429,7 +1486,6 @@
     if ((isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) && !coreRow) return false; // 읍·면·리는 동·가 매물만 남긴다 (⭐ 핵심지 아산시 배방읍 북수리·장재리는 허용)
     if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;
     if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
-    if (r.metroFixed && !rowAge15Pass(r)) return false;   // 사용승인일 15년 이상(2012년 이하 준공)만
     if (!metroSeoulGradePass(r)) return false;            // 경기·인천: 서울급 핵심 동 화이트리스트(isMetroCoreDong)만 남긴다
     if (r.type1) return type1PreFilterPass(r);            // 단독/다가구·전원주택·상가주택·재개발: 토지 평당가 기준
     if (!rhData || !rhData.data) return true;
@@ -1453,13 +1509,12 @@
   //   · 금액이 실제로 파싱돼 갭 <= 1억이 확인되는 물건만 통과한다 (거짓 숫자로 채우지 않는다)
   const gapJeonseCache = new Map();   // articleNo → { ok, depositMan, source, reason } 상세 기전세금 확인 결과
 
-  // 서울 갭 1억↓ 네이버 요청 필터 — 매매 · 유형 8종 · 매매가 3억 이하 · 사용승인일 15년 이상 (화면 URL 필터 무시)
+  // 서울 갭 1억↓ 네이버 요청 필터 — 매매 · 유형 8종 · 매매가 3억 이하 (연식 제한 없음 · 화면 URL 필터 무시)
   function buildSeoulGapFilter() {
     return {
       tradeTypes: ['A1'],
       realEstateTypes: METRO_FIXED_TYPES.slice(),
-      dealPrice: { max: SEOUL_GAP_MAX_PRICE_MAN * 10000 },
-      approvalElapsedYear: { min: METRO_MIN_APPROVAL_ELAPSED_YEAR }
+      dealPrice: { max: SEOUL_GAP_MAX_PRICE_MAN * 10000 }
     };
   }
 
@@ -1560,14 +1615,13 @@
     return gapManOf(priceManwon, depositMan) <= SEOUL_GAP_MAX_GAP_MAN;
   }
 
-  // 서울 갭 1억↓ 사전 필터 — 읍·면·리 뺌 · 전용 10평 이상 · 매매가 3억 이하 · 사용승인일 15년 이상 (prepareMetroFixedRow 뒤에 부른다)
+  // 서울 갭 1억↓ 사전 필터 — 읍·면·리 뺌 · 전용 10평 이상 · 매매가 3억 이하 (연식 제한 없음 · prepareMetroFixedRow 뒤에 부른다)
   function gapPreFilterPass(r) {
     if (!r) return false;
     if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false;   // 읍·면·리 매물은 뺌
     if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;                                      // 전용 10평 이상
     if (!(Number(r.priceManwon) > 0)) return false;
     if (Number(r.priceManwon) > SEOUL_GAP_MAX_PRICE_MAN) return false;                               // 매매가 3억 이하
-    if (!rowAge15Pass(r)) return false;                                                              // 사용승인일 15년 이상 (연식 미확인도 뺌)
     return true;
   }
 
@@ -2384,6 +2438,7 @@
       if (!tr) return;
       const td = tr.querySelector('td.c-gongsi');
       if (td) td.innerHTML = gongsiCellHtml(r);
+      refreshRowTip(tr, r);
     });
     updateGongsiButtons();
   }
@@ -2395,11 +2450,7 @@
       if (!tr) return;
       const v = getVirtualInfo(r);
       tr.classList.toggle('v1f', !!v.isVirtual1F);
-      const tipBits = [];
-      if (v.isVirtual1F && v.cues.length) tipBits.push(v.cues.join(', '));
-      if (r.articleNo) tipBits.push('클릭하면 새 탭에서 매물 상세가 열립니다');
-      if (tipBits.length) tr.title = tipBits.join(' · ');
-      else tr.removeAttribute('title');
+      refreshRowTip(tr, r);
       const td = tr.querySelector('td.c-floor');
       if (td) td.innerHTML = formatFloorCell(r);
       const tdSt = tr.querySelector('td.c-station');
@@ -2632,13 +2683,12 @@
 
   // 수도권 3개 버튼(서울·경기·인천) 고정 필터 — 화면 URL 필터와 상관없이 항상 이 값으로 조회한다.
   //  매매(A1) · 빌라=연립 A05·다세대 A06·도시형생활주택 A07·빌라 C02 · 재개발 F01 · 단독/다가구 C03 · 전원주택 C04 · 상가주택 D05
-  //  매매가 1억 1,000만 원 이하 · 사용승인일 15년 이상(approvalElapsedYear min 15 = 경과연수 15년 이상)
+  //  매매가 1억 5,000만 원 이하(METRO_FIXED_MAX_PRICE_MAN = 15000) · 연식(사용승인일) 제한 없음
   function buildAuto25Filter() {
     return {
       tradeTypes: ['A1'],
       realEstateTypes: METRO_FIXED_TYPES.slice(),
-      dealPrice: { max: METRO_FIXED_PRICE_WON },
-      approvalElapsedYear: { min: METRO_MIN_APPROVAL_ELAPSED_YEAR }
+      dealPrice: { max: METRO_FIXED_PRICE_WON }
     };
   }
 
@@ -3376,7 +3426,7 @@
       if (mySession !== auto25Session) return;
       if (auto25Stop) break;
 
-      // 목록 단계 사전 필터 — 읍·면·리 · 10평 미만 · 매매가 3억 초과 · 사용승인일 15년 미만 · 단독/다가구 위장·부분매매 요약 단서
+      // 목록 단계 사전 필터 — 읍·면·리 · 10평 미만 · 매매가 3억 초과 · 단독/다가구 위장·부분매매 요약 단서
       const cands = [];
       items.forEach(it => {
         const r = auto25RowFromItem(it, gu.name, gu.sido || '서울');
@@ -3502,15 +3552,12 @@
 #custom-villa-panel tr.villa-row.selected { background:#eefbf3 !important; box-shadow:inset 3px 0 0 #03c75a; }
 #custom-villa-panel tr.villa-row.selected td { border-bottom-color:#d7f2e2; }
 #custom-villa-panel .v1f-badge { display:inline-block; margin-top:2px; padding:1px 5px; border-radius:5px; background:#fef3c7; border:1px solid #fde68a; color:#92400e; font-size:11.5px; font-weight:700; line-height:1.35; }
-#custom-villa-panel tr.villa-row.is-semi-500 { background:#fff8e1; box-shadow: inset 3px 0 0 #f59e0b; }
-#custom-villa-panel tr.villa-row.is-semi-500.alt { background:#fff4cc; }
-#custom-villa-panel tr.villa-row.is-semi-500:hover { background:#ffefc2 !important; }
-#custom-villa-panel tr.villa-row.is-semi-500.selected { background:#fff3c4 !important; box-shadow: inset 3px 0 0 #f59e0b; }
 #custom-villa-panel .semi-500-badge { display:inline-block; margin-top:2px; padding:1px 5px; border-radius:5px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-size:11px; font-weight:800; line-height:1.35; white-space:nowrap; }
-#custom-villa-panel .pg-dong { color:#1e3a8a; font-weight:800; }
-#custom-villa-panel .pg-chip { display:inline-block; margin-left:4px; padding:0 5px; border-radius:5px; font-size:10.5px; font-weight:800; line-height:1.55; vertical-align:1px; white-space:nowrap; }
-#custom-villa-panel .pg-top { background:#dbeafe; color:#1e3a8a; border:1px solid #93c5fd; }
-#custom-villa-panel .pg-mid { background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe; }
+#custom-villa-panel .gs-130-badge { display:inline-block; margin-left:2px; margin-top:2px; padding:1px 4px; border-radius:5px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-size:10.5px; font-weight:800; line-height:1.3; vertical-align:top; white-space:nowrap; }
+#custom-villa-panel .pg-dong { color:#78350f; font-weight:800; }
+#custom-villa-panel .pg-chip { display:inline-block; margin-left:4px; padding:0 5px; border-radius:5px; font-size:10.5px; font-weight:800; line-height:1.55; vertical-align:1px; white-space:nowrap; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; }
+#custom-villa-panel .pg-top { background:#fef3c7; color:#92400e; border:1px solid #f59e0b; }
+#custom-villa-panel .pg-mid { background:#fef3c7; color:#92400e; border:1px solid #f59e0b; }
 #custom-villa-panel .gs-btn { background:#03c75a; color:#ffffff; border:none; border-radius:6px; padding:3px 10px; font-size:12px; font-weight:700; cursor:pointer; }
 #custom-villa-panel .gs-btn:hover { background:#02a84c; }
 #custom-villa-panel .gs-btn-err { background:#dc2626; }
@@ -3520,6 +3567,7 @@
 #custom-villa-panel .gs-ratio-low { background:#e8f9ef; color:#0f8f4d; border:1px solid #bfead1; }
 #custom-villa-panel .gs-ratio-mid { background:#fef3c7; color:#b45309; border:1px solid #fde68a; }
 #custom-villa-panel .gs-ratio-high { background:#fee2e2; color:#dc2626; border:1px solid #fecaca; }
+#custom-villa-panel .gs-ratio-130 { background:#fef3c7; color:#92400e; border:1px solid #f59e0b; }
 #custom-villa-panel .gs-wait { color:#0284c7; font-size:12px; font-weight:600; }
 #custom-villa-panel .gs-none { color:#8b95a1; font-size:12px; }
 #custom-villa-panel .rh-cell { display:inline-block; vertical-align:middle; }
@@ -3830,11 +3878,8 @@
       const v = getVirtualInfo(r);
       const gradeTier = premiumGrade2026(r);
       const semi500 = isSemi500Row(r);
-      const rowCls = ['villa-row', (i % 2 === 1 ? 'alt' : ''), (v.isVirtual1F ? 'v1f' : ''), (semi500 ? 'is-semi-500' : '')].filter(Boolean).join(' ');
-      const tipBits = [];
-      if (v.isVirtual1F && v.cues.length) tipBits.push(v.cues.join(', '));
-      if (semi500) tipBits.push(SEMI_500_TIP);
-      if (r.articleNo) tipBits.push('클릭하면 새 탭에서 매물 상세가 열립니다');
+      const rowCls = ['villa-row', (i % 2 === 1 ? 'alt' : ''), (v.isVirtual1F ? 'v1f' : '')].filter(Boolean).join(' ');
+      const tipBits = highlightTitleBits(r);
       const titleAttr = tipBits.length
         ? ` title="${escHtml(tipBits.join(' · '))}"`
         : '';
@@ -4269,8 +4314,8 @@
       '서울 25개구 자동 — 서울 25개 구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
       '■ 지역: 서울 25개구 (25개) — 종로구 · 중구 · 용산구 · 성동구 · 광진구 · 동대문구 · 중랑구 · 성북구 · 강북구 · 도봉구 · 노원구 · 은평구 · 서대문구 · 마포구 · 양천구 · 강서구 · 구로구 · 금천구 · 영등포구 · 동작구 · 관악구 · 서초구 · 강남구 · 송파구 · 강동구',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
-      '■ 가격: 매매가 1억 1,000만 원 이하',
-      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 가격: 매매가 1억 5,000만 원 이하',
+      '■ 연식: 제한 없음 (연식은 표에 그대로 표시)',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
       '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 - · 1년 실거래 0건 동은 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · 표본 부족으로 -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -) · 실거래 표본이 3건 미만인 동은 1건 착시를 막기 위해 구 중간값 추정치로 안전 폴백(동 실거래 N건(표본 3건 미만) → 구 중간값 추정치 · -30% 문턱 없음) · 단독/다가구·전원주택·상가주택은 위장·부분매매 필터(유형1과 동일 4단계)를 통과한 매물만',
       ...btnTipColumns('seoul'),
@@ -4281,8 +4326,8 @@
       '■ 지역: 인천 5개 구 (5개) — 부평구 · 남동구 · 연수구 · 미추홀구 · 서해구',
       '■ 서울급 입지 컷(핵심 동 화이트리스트): 경기·인천은 구(시군구) 숫자 컷이 아니라 시군구+법정동 쌍 화이트리스트(isMetroCoreDong · 인천 5개 구 27곳 · 경기 22개 시·구 139곳 = 166곳)에 있는 서울급 핵심 동만 남깁니다 — 철도·역세권·대규모 주거/업무·준서울 입지 · 사리현동·산황동·문봉동·설문동·성석동·지영동·중산동 같은 외곽·농지·전원 동은 100% 차단(1건 고가 거래 착시 차단) · 동명이인 타 구 혼입 방지(시군구+동 쌍 매칭: 예 부평구·남동구·연수구·미추홀구·서해구 밖 같은 이름 동 차단) · 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · ⭐ 핵심 동 표시',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
-      '■ 가격: 매매가 1억 1,000만 원 이하',
-      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 가격: 매매가 1억 5,000만 원 이하',
+      '■ 연식: 제한 없음 (연식은 표에 그대로 표시)',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
       '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(서울급 핵심 동 화이트리스트 통과 동 · -30% 이하)로 보고 공시가·비율은 - · 1년 실거래 0건 동은 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · 표본 부족으로 -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -) · 실거래 표본이 3건 미만인 동은 1건 착시를 막기 위해 구 중간값 추정치로 안전 폴백(동 실거래 N건(표본 3건 미만) → 구 중간값 추정치 · -30% 문턱 없음) · 단독/다가구·전원주택·상가주택은 위장·부분매매 필터(유형1과 동일 4단계)를 통과한 매물만',
       ...btnTipColumns('incheon'),
@@ -4293,8 +4338,8 @@
       '■ 지역: 경기 22개 시·구 (22개) — 과천시 · 성남시 분당구 · 성남시 수정구 · 성남시 중원구 · 광명시 · 하남시 · 구리시 · 안양시 동안구 · 안양시 만안구 · 의왕시 · 군포시 · 부천시 원미구 · 부천시 소사구 · 부천시 오정구 · 고양시 덕양구 · 고양시 일산동구 · 수원시 영통구 · 수원시 팔달구 · 용인시 수지구 · 용인시 기흥구 · 수원시 장안구 · 화성시 동탄구',
       '■ 서울급 입지 컷(핵심 동 화이트리스트): 경기·인천은 구(시군구) 숫자 컷이 아니라 시군구+법정동 쌍 화이트리스트(isMetroCoreDong · 경기 22개 시·구 139곳 · 인천 5개 구 27곳 = 166곳)에 있는 서울급 핵심 동만 남깁니다 — 철도·역세권·대규모 주거/업무·준서울 입지 · 사리현동·산황동·문봉동·설문동·성석동·지영동·중산동 같은 외곽·농지·전원 동은 100% 차단(1건 고가 거래 착시 차단) · 동명이인 타 구 혼입 방지(시군구+동 쌍 매칭) · 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · ⭐ 핵심 동 표시',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
-      '■ 가격: 매매가 1억 1,000만 원 이하',
-      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 가격: 매매가 1억 5,000만 원 이하',
+      '■ 연식: 제한 없음 (연식은 표에 그대로 표시)',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
       '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(서울급 핵심 동 화이트리스트 통과 동 · -30% 이하)로 보고 공시가·비율은 - · 1년 실거래 0건 동은 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · 표본 부족으로 -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -) · 실거래 표본이 3건 미만인 동은 1건 착시를 막기 위해 구 중간값 추정치로 안전 폴백(동 실거래 N건(표본 3건 미만) → 구 중간값 추정치 · -30% 문턱 없음) · 단독/다가구·전원주택·상가주택은 위장·부분매매 필터(유형1과 동일 4단계)를 통과한 매물만',
       ...btnTipColumns('gyeonggi'),
@@ -4305,11 +4350,11 @@
       '■ 지역: 서울 25개구 (25개) — 종로구 · 중구 · 용산구 · 성동구 · 광진구 · 동대문구 · 중랑구 · 성북구 · 강북구 · 도봉구 · 노원구 · 은평구 · 서대문구 · 마포구 · 양천구 · 강서구 · 구로구 · 금천구 · 영등포구 · 동작구 · 관악구 · 서초구 · 강남구 · 송파구 · 강동구',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택 (서울 25개구 자동과 같은 유형)',
       '■ 가격: 매매가 3억 원 이하 (dealPrice max 300,000,000원 · 네이버 요청 필터와 표 필터 양쪽에 적용)',
-      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 연식: 제한 없음 (연식은 표에 그대로 표시)',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
       '■ 전세 승계 + 갭 1억 이하: 매물 상세 페이지의 기전세금(previousDeposit, 전세를 안고 매매하는 보증금)이 확인되는 물건만 남깁니다 — 월세·반전세(기월세 previousMonthlyRent 있음)는 뺌 · 빈집(공실·입주가능·즉시입주)처럼 전세 승계 문구가 없는 물건도 뺌 · 전세 승계 문구만 있고 보증금 금액이 확인되지 않는 물건도 뺌 · 갭 = 매매가 − 전세보증금 이 1억 원 이하인 물건만 (전세보증금이 매매가 이상인 무갭·역전세도 갭이 1억 이하면 포함)',
       '■ 상세 확인: 후보 매물마다 상세 페이지(/articles/매물번호)를 열어 기전세금을 실측하므로 건당 0.25~0.45초씩 걸립니다 · 진행줄 N/25 OO구 · N건 · ■ 중지로 멈추면 ▶ 이어서로 그 구부터 이어서 조회',
-      '■ 시세·공시가 기준: 실거래추정 -30%↓ · 공시가 비율 130%↓ 선필터는 이 모드에서 걸지 않습니다 (매매가 3억 이하 · 전용 10평 이상 · 사용승인일 15년 이상 · 전세 승계 · 갭 1억 이하만 봅니다) · 공시가·비율 칸은 비워 두고(-), 원하면 패널 위 공시가 순차조회 버튼으로 조회합니다 · 위장·부분매매 필터(유형1과 동일 4단계)는 서울 25개구 자동과 똑같이 단독/다가구·전원주택·상가주택에 적용 · 표 가격 칸에 매매 · 전세 · 갭 배지(갭 8,500만)를 3줄로 표시',
+      '■ 시세·공시가 기준: 실거래추정 -30%↓ · 공시가 비율 130%↓ 선필터는 이 모드에서 걸지 않습니다 (매매가 3억 이하 · 전용 10평 이상 · 전세 승계 · 갭 1억 이하만 봅니다) · 공시가·비율 칸은 비워 두고(-), 원하면 패널 위 공시가 순차조회 버튼으로 조회합니다 · 위장·부분매매 필터(유형1과 동일 4단계)는 서울 25개구 자동과 똑같이 단독/다가구·전원주택·상가주택에 적용 · 표 가격 칸에 매매 · 전세 · 갭 배지(갭 8,500만)를 3줄로 표시',
       ...btnTipColumns('seoul'),
       '■ 정렬: 동네별 묶음 · 같은 동 안에서 갭(매매가 − 전세보증금) 오름차순 · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n')
