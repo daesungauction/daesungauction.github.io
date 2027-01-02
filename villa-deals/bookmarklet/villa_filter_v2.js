@@ -2856,6 +2856,10 @@
       `;
     }).join('');
 
+    const prevWrap = panel.querySelector('#villa-table-wrap');
+    const prevScrollTop = prevWrap ? prevWrap.scrollTop : 0;
+    const prevScrollLeft = prevWrap ? prevWrap.scrollLeft : 0;
+
     panel.innerHTML = `
       <div id="villa-panel-drag-handle" class="vp-handle">
         <div class="vp-title">
@@ -2928,6 +2932,9 @@
         <div id="villa-panel-resize-handle" title="크기 조절">◢</div>
       </div>
     `;
+
+    const newWrap = panel.querySelector('#villa-table-wrap');
+    if (newWrap) { newWrap.scrollTop = prevScrollTop; newWrap.scrollLeft = prevScrollLeft; }
 
     enablePanelDragAndResize(
       panel,
