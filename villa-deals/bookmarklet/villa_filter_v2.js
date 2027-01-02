@@ -9,6 +9,7 @@
   document.getElementById('custom-villa-reopen-btn')?.remove();
   document.getElementById('custom-villa-type3')?.remove();
   document.getElementById('custom-villa-type1')?.remove();
+  document.getElementById('villa-btn-tooltip')?.remove();
 
   let ascSort = true;
   let lastRows = [];
@@ -2724,7 +2725,121 @@
     syncReopenButton(displayRows.length);
   }
 
-  // 우하단 플로팅 버튼 영역 (신규 유형 1줄 + 기존 지역 자동·매물 수집 1줄)
+  // ── 6개 버튼 커스텀 툴팁(#villa-btn-tooltip) ──
+  //  브라우저 기본 title 툴팁은 긴 설명을 잘라 버리므로, 6개 버튼의 자세한 설명은 data-villa-tip 에 담고
+  //  마우스를 대거나(mouseenter) 키보드로 포커스를 주면(focus) 화면 위에 뜨는 흰 카드로 보여 준다.
+  //  위치는 버튼 사각형(getBoundingClientRect)을 기준으로 뷰포트 안에 들어오게 위/아래·좌/우를 자동 보정하고,
+  //  내용이 화면 높이보다 길면 폭을 넓혀(최대 720px) 높이를 줄인 뒤 그래도 길면 화면 안에서 스크롤되게 한다.
+  function ensureBtnTipEl() {
+    let el = document.getElementById('villa-btn-tooltip');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'villa-btn-tooltip';
+    el.setAttribute('role', 'tooltip');
+    el.style.cssText = `
+      position: fixed; left: 0; top: 0; display: none; visibility: hidden;
+      z-index: 2147483647; box-sizing: border-box; max-width: 420px;
+      background: #ffffff; color: #222222; border: 1px solid #d5dae0; border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); padding: 10px 12px;
+      font-size: 12px; line-height: 1.5; font-weight: 400; text-align: left; letter-spacing: 0;
+      font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+      white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere;
+      pointer-events: none; user-select: none;
+    `;
+    (document.body || document.documentElement).appendChild(el);
+    return el;
+  }
+
+  // 툴팁 위치·폭 계산: 세로 = 버튼 위 → 아래 → 화면 안 클램프, 가로 = 버튼 오른쪽 끝 정렬 후 좌우 클램프
+  function placeBtnTip(anchor) {
+    const el = ensureBtnTipEl();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const margin = 8, gap = 8;
+    const r = anchor.getBoundingClientRect();
+    const maxH = Math.max(120, vh - margin * 2);
+    el.style.display = 'block';
+    el.style.visibility = 'hidden';
+    el.style.maxWidth = '420px';
+    el.style.maxHeight = 'none';
+    el.style.overflowY = 'visible';
+    el.style.pointerEvents = 'none';
+    el.style.left = '0px';
+    el.style.top = '0px';
+    let h = el.offsetHeight;
+    // 목표 높이: 버튼 위 공간에 들어가면 그 공간(버튼을 가리지 않게), 아니면 화면 높이 안(maxH)
+    const aboveH = r.top - gap - margin;
+    const fitH = (aboveH >= 420) ? Math.min(aboveH, maxH) : maxH;
+    // 내용이 목표 높이보다 길면 기본 폭 420px 에서 조금씩 넓혀 높이를 줄인다(최대 720px · 화면폭-24px)
+    if (h > fitH) {
+      const wideMax = Math.min(720, Math.max(420, vw - 24));
+      for (let mw = 460; mw <= wideMax; mw += 40) {
+        el.style.maxWidth = mw + 'px';
+        h = el.offsetHeight;
+        if (h <= fitH) break;
+      }
+    }
+    // 그래도 화면보다 길면 화면 높이 안에서 스크롤 — pointer-events 는 계속 none 이라 버튼·화면을 가리지 않고,
+    //  버튼 위에서 마우스 휠을 굴리면 툴팁 내용이 스크롤된다(attachBtnTip 의 wheel 처리)
+    if (h > maxH) {
+      el.style.maxHeight = maxH + 'px';
+      el.style.overflowY = 'auto';
+      h = el.offsetHeight;
+    }
+    const w = el.offsetWidth;
+    let top;
+    if (r.top - gap - h >= margin) top = r.top - gap - h;              // 버튼 위에 충분한 공간
+    else if (r.bottom + gap + h <= vh - margin) top = r.bottom + gap;   // 아니면 버튼 아래
+    else top = r.top - gap - h;                                        // 둘 다 없으면 화면 안으로 클램프
+    if (top < margin) top = margin;
+    if (top + h > vh - margin) top = Math.max(margin, vh - margin - h);
+    let left = r.right - w;
+    if (left < margin) left = margin;
+    if (left + w > vw - margin) left = vw - margin - w;
+    if (left < margin) left = margin;
+    el.style.left = Math.round(left) + 'px';
+    el.style.top = Math.round(top) + 'px';
+    el.style.visibility = 'visible';
+  }
+
+  function showBtnTip(anchor) {
+    const text = anchor.getAttribute('data-villa-tip') || '';
+    if (!text) return;
+    const el = ensureBtnTipEl();
+    el.textContent = text;
+    el.scrollTop = 0;
+    el.setAttribute('data-tip-for', anchor.id || '');
+    placeBtnTip(anchor);
+  }
+
+  function hideBtnTip() {
+    const el = document.getElementById('villa-btn-tooltip');
+    if (!el) return;
+    el.style.display = 'none';
+    el.style.visibility = 'hidden';
+    el.removeAttribute('data-tip-for');
+  }
+
+  function attachBtnTip(anchor) {
+    anchor.addEventListener('mouseenter', () => showBtnTip(anchor));
+    anchor.addEventListener('mouseleave', hideBtnTip);
+    anchor.addEventListener('focus', () => showBtnTip(anchor));
+    anchor.addEventListener('blur', hideBtnTip);
+    anchor.addEventListener('pointerdown', hideBtnTip);   // 모바일 터치에서도 버튼 누름을 가리지 않는다
+    anchor.addEventListener('click', hideBtnTip);
+    // 툴팁이 화면 높이보다 길어 스크롤 모드일 때: 버튼 위에서 마우스 휠을 굴리면 툴팁 내용을 스크롤
+    anchor.addEventListener('wheel', (e) => {
+      const el = document.getElementById('villa-btn-tooltip');
+      if (el && el.style.display === 'block' && el.style.overflowY === 'auto' && el.getAttribute('data-tip-for') === anchor.id) {
+        el.scrollTop += e.deltaY;
+        e.preventDefault();
+      }
+    }, { passive: false });
+  }
+  window.addEventListener('resize', hideBtnTip);
+  window.addEventListener('scroll', hideBtnTip, true);
+
+  // 우하단 플로팅 버튼 영역 (유형 1·3 1줄 + 지역 자동 3개 1줄 = 버튼 5개 · 매물 수집 버튼은 뺐다)
   const btnBar = document.createElement('div');
   btnBar.id = 'custom-villa-buttons';
   btnBar.style.cssText = `
@@ -2742,105 +2857,138 @@
   regionBtnRow.style.cssText = 'display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 24px);';
   btnBar.appendChild(regionBtnRow);
 
-  // 유형1·유형3 전국 핵심지 버튼 2종 (네이버 그린 라이트 아웃라인)
+  // 툴팁 공통 꼬리 — 표 열 10개 구성과 역세권(직선 500m) 열 안내
+  const BTN_TIP_COLUMNS = [
+    '■ 표 열(10개): 동 · 평수 · 평당가 · 가격 · 공시가·비율 · 실거래추정 · 층 · 역세권 · 연식 · 방/욕',
+    '■ 역세권(직선 500m): 가장 가까운 전철역까지 직선거리(Haversine) 500m 이내면 초록 글씨로 역명·거리(예: 수유 320m) 표시 · OSM 전철역 좌표(data/stations.json 988역) 기준 · 500m 밖이거나 좌표가 없으면 - · 칸에 마우스를 대면 "수유역 320m (직선 500m 이내 · OSM 좌표 기준)" 또는 "가장 가까운 역: ○○역 740m" 로 자세히 표시'
+  ];
+
+  // 유형1·유형3 전국 핵심지 버튼 2종 (네이버 그린 라이트 아웃라인) — 버튼은 총 5개(유형 2 + 지역 자동 3)
   const TYPE_BTN_DEFS = [
     {
       key: 'type1', id: 'custom-villa-type1', text: TYPE1_NAME,
-      title: [
-      '[유형1·단독·다가구·상가주택] 지방 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 48구',
-      '매매·C03 단독/다가구·D05 상가주택·2억2,000만↓·연식 무관',
-      '⭐ 선호 핵심지 44곳 동만(나머지 생략)·대지10평↑·읍면리 뺌·전유부=비율만큼 대지지분',
-      '층/호실·빌라·다세대·연립·원룸·호실 뺌·평당가=매매가÷대지 평수·토지 평당가 700만↑ 지역·-30%↓',
-      '공시가·비율 -·실거래추정=토지 중간값(단독/다가구 3건↑→전체)×대지 평수·정렬 ⭐44곳 먼저→할인율순·헤더 정렬',
-      '▶ 차이: 수도권 없이 지방48구·⭐만·빌라·연립·도생·재개발·전원주택 빼고 단독·상가주택만·클릭 시작/중지·행 새 탭'
+      tip: [
+      '유형1 · 단독·다가구·상가주택 — 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 48개 구를 순서대로 돌며 ⭐ 선호 핵심지 44곳 동의 단독/다가구·상가주택 매물을 토지 평당가 기준으로 모읍니다.',
+      '■ 지역: 지방 핵심 8개 시 48개 구 (서울·인천·경기 수도권 없음) · 표시 동: ⭐ 선호 핵심지 44곳 동만 (나머지 동은 공시가 조회 전에 생략)',
+      '· 부산 16: 부산진구 · 동구 · 남구 · 동래구 · 연제구 · 수영구 · 해운대구 · 중구 · 서구 · 영도구 · 북구 · 사하구 · 금정구 · 강서구 · 사상구 · 기장군',
+      '· 대구 9: 수성구 · 달서구 · 중구 · 동구 · 서구 · 남구 · 북구 · 달성군 · 군위군',
+      '· 광주 5: 남구 · 동구 · 서구 · 북구 · 광산구',
+      '· 대전 5: 유성구 · 서구 · 중구 · 동구 · 대덕구',
+      '· 울산 5: 남구 · 중구 · 동구 · 북구 · 울주군',
+      '· 세종 1: 세종시',
+      '· 전주 2: 덕진구 · 완산구',
+      '· 창원 5: 성산구 · 마산합포구 · 의창구 · 마산회원구 · 진해구',
+      '■ 거래·유형: 매매 / 단독/다가구(C03)·상가주택(D05) — 평당가는 토지 평당가(매매가 ÷ 대지 평수)',
+      '■ 가격: 비수도권 2억 2,000만 원 이하 (지방 핵심 8개 시)',
+      '■ 연식: 제한 없음',
+      '■ 면적·동: 대지 10평 이상 · 읍·면·리 매물은 뺌 · 건물 통매매가 아니면(전유부 있음) 전체 대지가 아니라 전유부 비율만큼의 대지지분으로 계산 · 층/호실 부분 매매(B1·3층 등)는 표에 넣지 않음',
+      '■ 위장·부분매매 거르기: ① 목록 요약(매물명+특징 설명)에 다세대·연립(주택)·빌라·도시형생활주택(도생)·구분등기·오피스텔·호실·전유·원룸·투룸·쓰리룸·고시원 단서가 있거나 매물명이 아파트면 표에 넣지 않음 · ② 부분매매 단서(건물만·건물부분·부분매매·부속토지·토지지분·지분매매·층만·세대만·호실매매)도 표에 넣지 않음 · ③ 상세 중개사 설명(ArticleRealtorDescription)에서도 다세대·연립주택·도시형생활·도생·구분등기·오피스텔·호실·전유·원룸·투룸·쓰리룸·고시원과 부분매매 단서를 거름 — 빌라·아파트·연립은 중개사 홍보문 오탐이 있어 목록 요약에서만 봄 · ④ 구조적: 연면적이 대지의 1.5배를 넘는데 동네 토지 평당가 대비 -75% 이하면 부분매매로 보고 표에 넣지 않음',
+      '■ 시세·공시가 기준: 동네 토지 평당가 중간값 700만 원 초과 지역만 · 매물 토지 평당가가 동네 기준 대비 -30% 이하 · 공시가·비율은 - (단독·다가구·상가주택은 호별 공시가 미제공) · 실거래추정 = 동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 대지 평수',
+      ...BTN_TIP_COLUMNS,
+      '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 수도권 3개 버튼과 달리 서울·인천·경기 수도권은 안 보고 지방 핵심 8개 시 48개 구만 돌며, 그중 ⭐ 선호 핵심지 44곳 동만 표시합니다. 빌라·연립·도생·재개발·전원주택은 안 보고 단독/다가구·상가주택만, 가격은 비수도권 2억 2,000만 이하, 연식 제한 없음, 토지 평당가 기준입니다. 목록 요약·상세 설명에 빌라·다세대·연립·원룸·호실 같은 위장 단서나 부분매매 단서가 있으면 표에 넣지 않습니다.'
     ].join('\n')
     },
     {
       key: 'type3', id: 'custom-villa-type3', text: TYPE3_NAME,
-      title: [
-      '[유형3·다세대·연립·도시형생활주택] 지방 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 48구',
-      '매매·A05 연립·A06 다세대·A07 도시형생활주택·C02 빌라·2억2,000만↓·연식 무관',
-      '⭐ 선호 핵심지 44곳 동만(나머지 생략)·전용10평↑·읍면리 뺌·저/N층은 반지하 호실 먼저',
-      '실거래추정 -30%↓(국토부 연립·다세대 중간값×전용면적·전국 3단 키)',
-      '공시가 130%↓(공시가 없음 포함)·정렬 ⭐44곳 먼저→할인율순·헤더 정렬·클릭 시작/중지·행 새 탭',
-      '▶ 차이: 수도권 없이 지방48구·⭐만·빌라·연립·도생만(재개발·단독·전원·상가 없음)·공시가 130%↓'
+      tip: [
+      '유형3 · 다세대·연립·도시형생활주택 — 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 48개 구를 순서대로 돌며 ⭐ 선호 핵심지 44곳 동의 빌라·연립·다세대·도시형생활주택 매물을 모읍니다.',
+      '■ 지역: 지방 핵심 8개 시 48개 구 (서울·인천·경기 수도권 없음) · 표시 동: ⭐ 선호 핵심지 44곳 동만 (나머지 동은 공시가 조회 전에 생략)',
+      '· 부산 16: 부산진구 · 동구 · 남구 · 동래구 · 연제구 · 수영구 · 해운대구 · 중구 · 서구 · 영도구 · 북구 · 사하구 · 금정구 · 강서구 · 사상구 · 기장군',
+      '· 대구 9: 수성구 · 달서구 · 중구 · 동구 · 서구 · 남구 · 북구 · 달성군 · 군위군',
+      '· 광주 5: 남구 · 동구 · 서구 · 북구 · 광산구',
+      '· 대전 5: 유성구 · 서구 · 중구 · 동구 · 대덕구',
+      '· 울산 5: 남구 · 중구 · 동구 · 북구 · 울주군',
+      '· 세종 1: 세종시',
+      '· 전주 2: 덕진구 · 완산구',
+      '· 창원 5: 성산구 · 마산합포구 · 의창구 · 마산회원구 · 진해구',
+      '■ 거래·유형: 매매 / 빌라·연립·다세대·도시형생활주택(도생) — A05 연립·A06 다세대·A07 도시형생활주택·C02 빌라',
+      '■ 가격: 비수도권 2억 2,000만 원 이하 (지방 핵심 8개 시)',
+      '■ 연식: 제한 없음',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌',
+      '■ 시세·공시가 기준: 실거래추정 -30% 이하 (국토부 연립·다세대 실거래 중간값 × 전용면적, 전국 3단 키까지) · 공시가 비율 130% 이하 (공시가 없음 포함) · 저/N층은 반지하 호실을 먼저 봅니다',
+      ...BTN_TIP_COLUMNS,
+      '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 수도권 3개 버튼과 달리 서울·인천·경기 수도권은 안 보고 지방 핵심 8개 시 48개 구만 돌며, 그중 ⭐ 선호 핵심지 44곳 동만 표시합니다. 빌라·연립·도생만 보며 재개발·단독/다가구·전원주택·상가주택은 안 봅니다. 가격은 비수도권 2억 2,000만 이하, 연식 제한 없음, 공시가 130% 이하 기준입니다.'
     ].join('\n')
     }
   ];
   TYPE_BTN_DEFS.forEach((def) => {
     const b = document.createElement('button');
     b.id = def.id;
+    b.type = 'button';
     b.textContent = def.text;
-    b.title = def.title;
+    b.setAttribute('data-villa-tip', def.tip);   // title 속성을 두지 않는다 — 브라우저 기본 툴팁이 커스텀 툴팁과 겹쳐 뜨지 않게
     b.style.cssText = `
       background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
       padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
       box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
     `;
     b.onclick = () => runTypeAuto(def.key);
+    attachBtnTip(b);
     typeBtnRow.appendChild(b);
   });
 
   // 지역 자동 순회 버튼 3종 (네이버 그린 아웃라인 · 실행 중인 버튼만 빨간 ■ 중지)
   const AUTO25_BTN_TITLES = {
     seoul: [
-      '[서울 25개구 자동] 서울 25개구 모든 동·매매·1억1,000만↓·사용승인일 15년↑',
-      '유형 A05연립·A06다세대·A07도시형생활(도생)·C02빌라·F01재개발·C03단독/다가구·C04전원주택·D05상가주택',
-      '15년↑=2012년↓ 준공·2013년↑·연식 미확인 뺌·전용10평↑·읍면리 뺌·저/N층=반지하 먼저',
-      '빌라·연립·도생=실거래 -30%↓+공시가 130%↓(없음 포함)·정렬 동네별 묶음(순위·평균 평당가순)',
-      '단독·전원·상가·재개발=토지 평당가 700만↑·-30%↓·공시가 -·헤더 정렬·클릭 시작/중지·행 새 탭',
-      '▶ 차이: 유형1·3=지방⭐만, 서울 25개구 모든 동·15년↑·1억1,000만↓ 고정·8개 유형'
+      '서울 25개구 자동 — 서울 25개 구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 서울 25개구 (25개) — 종로구 · 중구 · 용산구 · 성동구 · 광진구 · 동대문구 · 중랑구 · 성북구 · 강북구 · 도봉구 · 노원구 · 은평구 · 서대문구 · 마포구 · 양천구 · 강서구 · 구로구 · 금천구 · 영등포구 · 동작구 · 관악구 · 서초구 · 강남구 · 송파구 · 강동구',
+      '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
+      '■ 가격: 매매가 1억 1,000만 원 이하',
+      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      ...BTN_TIP_COLUMNS,
+      '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 유형1·유형3은 수도권 없이 지방 ⭐ 핵심지 44곳 동만 보지만, 이 버튼은 서울 25개구의 모든 동을 보고 사용승인일 15년 이상·1.1억 이하가 고정이며 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 봅니다.'
     ].join('\n'),
     incheon: [
-      '[인천 11개 자동] 인천 11개 구·군 모든 동·매매·1억1,000만↓·사용승인일 15년↑',
-      '유형 A05연립·A06다세대·A07도시형생활(도생)·C02빌라·F01재개발·C03단독/다가구·C04전원주택·D05상가주택',
-      '15년↑=2012년↓ 준공·2013년↑·연식 미확인 뺌·전용10평↑·읍면리 뺌·저/N층=반지하 먼저',
-      '빌라·연립·도생=실거래 -30%↓+공시가 130%↓(없음 포함)·정렬 동네별 묶음(순위·평균 평당가순)',
-      '단독·전원·상가·재개발=토지 평당가 700만↑·-30%↓·공시가 -·헤더 정렬·클릭 시작/중지·행 새 탭',
-      '▶ 차이: 유형1·3=지방⭐만, 인천 11개 구·군 모든 동·15년↑·1억1,000만↓ 고정·8개 유형'
+      '인천 11개 자동 — 인천 11개 구·군을 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 인천 11개 구·군 (11개) — 강화군 · 검단구 · 계양구 · 남동구 · 미추홀구 · 부평구 · 서해구 · 연수구 · 영종구 · 옹진군 · 제물포구',
+      '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
+      '■ 가격: 매매가 1억 1,000만 원 이하',
+      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      ...BTN_TIP_COLUMNS,
+      '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 유형1·유형3은 수도권 없이 지방 ⭐ 핵심지 44곳 동만 보지만, 이 버튼은 인천 11개 구·군의 모든 동을 보고 사용승인일 15년 이상·1.1억 이하가 고정이며 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 봅니다.'
     ].join('\n'),
     gyeonggi: [
-      '[경기 47개 자동] 경기 47개 시·군·구 모든 동·매매·1억1,000만↓·사용승인일 15년↑',
-      '유형 A05연립·A06다세대·A07도시형생활(도생)·C02빌라·F01재개발·C03단독/다가구·C04전원주택·D05상가주택',
-      '15년↑=2012년↓ 준공·2013년↑·연식 미확인 뺌·전용10평↑·읍면리 뺌·저/N층=반지하 먼저',
-      '빌라·연립·도생=실거래 -30%↓+공시가 130%↓(없음 포함)·정렬 동네별 묶음(순위·평균 평당가순)',
-      '단독·전원·상가·재개발=토지 평당가 700만↑·-30%↓·공시가 -·헤더 정렬·클릭 시작/중지·행 새 탭',
-      '▶ 차이: 유형1·3=지방⭐만, 경기 47개 시·군·구 모든 동·15년↑·1억1,000만↓ 고정·8개 유형'
-    ].join('\n'),
+      '경기 47개 자동 — 경기 47개 시·군·구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 경기 47개 시·군·구 (47개) — 가평군 · 고양시 덕양구 · 고양시 일산동구 · 고양시 일산서구 · 과천시 · 광명시 · 광주시 · 구리시 · 군포시 · 김포시 · 남양주시 · 동두천시 · 부천시 소사구 · 부천시 오정구 · 부천시 원미구 · 성남시 분당구 · 성남시 수정구 · 성남시 중원구 · 수원시 권선구 · 수원시 영통구 · 수원시 장안구 · 수원시 팔달구 · 시흥시 · 안산시 단원구 · 안산시 상록구 · 안성시 · 안양시 동안구 · 안양시 만안구 · 양주시 · 양평군 · 여주시 · 연천군 · 오산시 · 용인시 기흥구 · 용인시 수지구 · 용인시 처인구 · 의왕시 · 의정부시 · 이천시 · 파주시 · 평택시 · 포천시 · 하남시 · 화성시 동탄구 · 화성시 만세구 · 화성시 병점구 · 화성시 효행구',
+      '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
+      '■ 가격: 매매가 1억 1,000만 원 이하',
+      '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      ...BTN_TIP_COLUMNS,
+      '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '▶ 다른 버튼과 차이: 유형1·유형3은 수도권 없이 지방 ⭐ 핵심지 44곳 동만 보지만, 이 버튼은 경기 47개 시·군·구의 모든 동을 보고 사용승인일 15년 이상·1.1억 이하가 고정이며 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 봅니다.'
+    ].join('\n')
   };
-  const COLLECT_BTN_TITLE = [
-      '[매물 수집] 지금 화면에 보이는 매물 카드를 아래로 끝까지 스크롤해 표로 모음(최대 250건)',
-      '지역: 현재 지도·목록 화면 범위 그대로(구·군 자동 순회 없음)·유형·가격: 화면 네이버 필터 그대로(자동 상한 없음)',
-      '연식 제한 없음·면적·동: 화면 그대로(10평·읍면리 자동 필터 없음)·자동 필터 없음',
-      '수집 후 공시가 차례로 조회→공시가·비율(호가÷공시가)·실거래추정(연립·다세대 실거래 중간값 참고) 표시',
-      '사용법: 누르면 스크롤 수집→끝나면 공시가 순차조회 자동 시작·행 클릭 상세 새 탭',
-      '▶ 차이: 자동 순회·고정 필터 없이 지금 화면 매물을 거르지 않고 전부 표시'
-    ].join('\n');
-  // 왼쪽부터 서울 · 경기 · 인천 순으로 배치 (오른쪽 끝은 기존처럼 매물 수집)
+  // 왼쪽부터 서울 · 경기 · 인천 순으로 배치 (매물 수집 버튼은 뺐다 — 버튼 5개)
   ['seoul', 'gyeonggi', 'incheon'].forEach((key) => {
     const region = REGION_SETS[key];
     const b = document.createElement('button');
     b.id = region.btnId;
+    b.type = 'button';
     b.textContent = region.btnText;
-    b.title = AUTO25_BTN_TITLES[key];
+    b.setAttribute('data-villa-tip', AUTO25_BTN_TITLES[key]);   // title 속성 없음 — 커스텀 툴팁(data-villa-tip)만 사용
     b.style.cssText = `
       background: #ffffff; color: #02a84c; border: 1.5px solid #03c75a; border-radius: 10px;
       padding: 9px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
       box-shadow: 0 4px 12px rgba(3, 199, 90, 0.18);
     `;
     b.onclick = () => runAuto25(key);
+    attachBtnTip(b);
     regionBtnRow.appendChild(b);
   });
 
-  const btn = document.createElement('button');
-  btn.id = 'custom-villa-collector';
-  btn.textContent = '매물 수집';
-  btn.title = COLLECT_BTN_TITLE;
-  btn.style.cssText = `
-    background: #03c75a; color: #ffffff; border: none; border-radius: 10px;
-    padding: 10px 15px; font-weight: 700; font-size: 12.5px; cursor: pointer;
-    box-shadow: 0 6px 18px rgba(3, 199, 90, 0.35);
-  `;
-  btn.onclick = () => autoScrollAndCollect(250);
-  regionBtnRow.appendChild(btn);
 })();
