@@ -730,6 +730,49 @@
     return null;
   }
 
+  // 같은 시군구(시도|구군) 연립·다세대 평당가(all.med) 중간값 — 1년·5년 실거래가 모두 0건이거나 표본이 3건 미만이라
+  //  기준값이 없는 ⭐ 핵심지 동의 폴백 벤치마크(유형3 지방 전용). 읍·면·리(조치원읍·○○리 등)는 뺀 동·가 동들만 모아 동별 all.med 의 중간값을 쓴다.
+  //  · 지방 3단 키(시도|구군|동) · 수도권 2단 키(구군|동) 모두 같은 방식. rhData 가 바뀌면 캐시를 새로 만든다.
+  let rhGuBenchData = null;
+  let rhGuBenchCache = null;
+  function rhGuBench(r, guArg) {
+    if (!rhData || !rhData.data) return null;
+    const sido = rhSidoNorm((r && r.sido) || '');
+    const gu = String(guArg || (r && r.guName) || '').trim();
+    if (!sido || !gu) return null;
+    const local = !METRO_SIDO.has(sido);
+    const pk = local ? (sido + '|' + gu) : gu;
+    if (rhGuBenchData !== rhData) { rhGuBenchData = rhData; rhGuBenchCache = {}; }
+    if (Object.prototype.hasOwnProperty.call(rhGuBenchCache, pk)) return rhGuBenchCache[pk];
+    const prefix = pk + '|';
+    const vals = [];
+    let trades = 0;
+    const all = rhData.data;
+    for (const k in all) {
+      if (k.indexOf(prefix) !== 0) continue;
+      const dongName = k.slice(prefix.length);
+      if (isEupMyeonRiName(dongName)) continue;
+      const rec = all[k];
+      const med = rec && rec.all ? Number(rec.all.med) : 0;
+      if (!(med > 0)) continue;
+      vals.push(med);
+      trades += Number(rec.all.n) || 0;
+    }
+    let bench = null;
+    if (vals.length) {
+      vals.sort((a, b) => a - b);
+      const mid = Math.floor(vals.length / 2);
+      const med = (vals.length % 2) ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+      bench = { med: Math.round(med), bucket: 'gu', n: vals.length, dongs: vals.length, allMed: Math.round(med), allN: trades, fallback: 'gu' };
+    }
+    rhGuBenchCache[pk] = bench;
+    return bench;
+  }
+
+  // 실거래 추정 기준 버킷: 동네 × 면적대 × 연식대(표본 n≥3) → 면적대 → 동네 전체 순.
+  //  · 5년 보충(y5:true) 동은 반환값에 y5:true · win:'5y' 를 붙여 툴팁에 '5년 실거래 기준' 을 적는다.
+  //  · 지방 ⭐ 핵심지 동이 1년·5년 모두 기준값이 없으면(0건 · 표본 3건 미만) 같은 시군구 동 중간값(rhGuBench · fallback:'gu')으로 폴백한다.
+  //  · 수도권 · 비핵심 동은 기존과 동일(폴백 없음).
   function rhEstimateFor(r) {
     if (!rhData || !rhData.data) return null;
     const dong = r.dongShort || r.dong || '';
@@ -747,7 +790,14 @@
       key = gu + '|' + dong;
     }
     const rec = rhData.data[key];
-    if (!rec) return null;
+    const localCore = !!sido && !METRO_SIDO.has(sido) && isCoreDong(dong);
+    if (!rec) {
+      if (localCore) {
+        const gb = rhGuBench(r, gu);
+        if (gb) return { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu' };
+      }
+      return null;
+    }
     const band = rhAreaBand(r.sqm);
     const age = rhAgeBand(r.yearBuilt);
     const tries = [];
@@ -756,7 +806,11 @@
     tries.push({ key: 'all', kind: 'all', band: '', age: '' });
     for (const t of tries) {
       const b = rec[t.key];
-      if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu }, t);
+      if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu }, t, rec.y5 ? { y5: true, win: '5y' } : {});
+    }
+    if (localCore) {
+      const gb = rhGuBench(r, gu);
+      if (gb) return { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu' };
     }
     return { insufficient: true, dong, gu };
   }
@@ -1088,6 +1142,10 @@
     if (r.metroFixed && !rowAge15Pass(r)) return false;   // 사용승인일 15년 이상(2012년 이하 준공)만
     if (r.type1) return type1PreFilterPass(r);            // 단독/다가구·전원주택·상가주택·재개발: 토지 평당가 기준
     if (!rhData || !rhData.data) return true;
+    const localCore = !!r.sido && !METRO_SIDO.has(rhSidoNorm(r.sido)) && isCoreDong(r.dongShort || r.dong);
+    const e = rhEstimateFor(r);
+    if (e && e.fallback === 'gu') return true;             // ⭐ 핵심지 동 5년 0건 → 구 중간값 추정치: 표본 부족으로 -30% 문턱 없이 통과
+    if (localCore && (!e || e.insufficient)) return true;  // ⭐ 핵심지 동인데 구 중간값조차 없음 → 실거래추정 '-' 로 두고 물건은 그대로 표시
     const est = rhEstimateManwonFor(r);
     if (!(est > 0)) return false;
     const d = rhDiffInfo(r.priceManwon, est);
@@ -1096,8 +1154,12 @@
 
   function rhHeaderTitle() {
     const monthsTxt = rhData ? rhMonthsText(rhData.months) : '';
-    return '국토부 연립·다세대 매매 실거래가(중개거래만 · 해제 뺌) 최근 12개월 중간값 기준 추정가 · 호가 ÷ 추정가'
+    const base = '국토부 연립·다세대 매매 실거래가(중개거래만 · 해제 뺌) 최근 12개월 중간값 기준 추정가 · 호가 ÷ 추정가'
       + (monthsTxt ? ` (${monthsTxt})` : '');
+    if (typeof auto25Program !== 'undefined' && auto25Program === 'type3') {
+      return base + ' · ⭐ 핵심지 동 1년 0건은 5년 실거래 기준(2022~2026)으로 보충 · 5년도 0건인 ⭐ 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -)';
+    }
+    return base;
   }
 
   // 토지 기준 행(단독·다가구·전원주택·상가주택·재개발) 실거래추정 셀 — 동네 토지 평당가 중간값 × 대지 평수 = 추정가, 호가 ÷ 추정가 = 할인율
@@ -1130,7 +1192,9 @@
     }
     const e = rhEstimateFor(r);
     if (!e || e.insufficient) {
-      return `<span class="rh-none" title="실거래 표본 부족">-</span>`;
+      const localCoreNo = !!(r && r.sido && !METRO_SIDO.has(rhSidoNorm(r.sido)) && isCoreDong(r.dongShort || r.dong));
+      const noneTip = localCoreNo ? '동 5년 0건 → 구 중간값도 없어 실거래추정 -' : '실거래 표본 부족';
+      return `<span class="rh-none" title="${escHtml(noneTip)}">-</span>`;
     }
     const b = e.bucket;
     const pyeong = (Number(r.sqm) > 0) ? (Number(r.sqm) / 3.305785) : (Number(r.pyeong) || 0);
@@ -1141,7 +1205,14 @@
     const what = e.kind === 'precise'
       ? `${RH_AREA_LABEL[e.band]}·${RH_AGE_LABEL[e.age]}`
       : (e.kind === 'area' ? RH_AREA_LABEL[e.band] : '동네 전체');
-    const tip = `${e.dong} · ${what} 실거래 ${b.n}건 중간값 기준 · 평당 ${Math.round(b.med).toLocaleString()}만${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}`;
+    let tip;
+    if (e.fallback === 'gu') {
+      tip = `${e.dong} · 동 5년 0건 → 구 중간값 추정치 · ${e.gu} 동 ${b.n}곳 연립·다세대 평당가 중간값 ${Math.round(b.med).toLocaleString()}만 (읍·면·리 뺌 · ${b.allN}건) · 표본 부족으로 -30% 문턱 없이 통과`;
+    } else if (e.y5) {
+      tip = `5년 실거래 기준 (2022.01~2026.12 · 1년 0건 동 보충) · ${e.dong} · ${what} 실거래 ${b.n}건 중간값 기준 · 평당 ${Math.round(b.med).toLocaleString()}만${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}`;
+    } else {
+      tip = `${e.dong} · ${what} 실거래 ${b.n}건 중간값 기준 · 평당 ${Math.round(b.med).toLocaleString()}만${monthsTxt ? ` (${monthsTxt}, 중개거래)` : ' (중개거래)'}`;
+    }
     return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">${escHtml(rhFormatEok(est))}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
   }
 
@@ -3317,7 +3388,7 @@
       '■ 가격: 비수도권 2억 2,000만 원 이하 (지방 핵심 8개 시)',
       '■ 연식: 제한 없음',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌',
-      '■ 시세·공시가 기준: 실거래추정 -30% 이하 (국토부 연립·다세대 실거래 중간값 × 전용면적, 전국 3단 키까지) · 공시가 비율 130% 이하 (공시가 없음 포함) · 저/N층은 반지하 호실을 먼저 봅니다',
+      '■ 시세·공시가 기준: 실거래추정 -30% 이하 (국토부 연립·다세대 실거래 중간값 × 전용면적, 전국 3단 키까지) · ⭐ 핵심지 동은 최근 1년 실거래 0건이어도 빼지 않음: 1년 0건 동만 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌)로 실거래추정을 채워 표본 부족으로 -30% 문턱 없이 표시(구 중간값도 없으면 실거래추정 -) · 공시가 비율 130% 이하 (공시가 없음 포함) · 저/N층은 반지하 호실을 먼저 봅니다',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n')
