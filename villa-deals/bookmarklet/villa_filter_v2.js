@@ -208,6 +208,17 @@
   let stationsAttempted = false;
   let stationsError = '';
 
+  // ── 재개발·정비구역 폴리곤 — data/redev_zones.json (서울시 공식 공간정보 OA-22712 · 2,079구역 · 기준일 2026-09-10) ──
+  //  zones 는 우선순위 정렬(재개발 → 재건축 → 신통기획 → 모아타운 → 도심공공 → 정비구역) · polygon=[[[lat,lng],…],…] · r=중심 반경m
+  //  stage 에 준공·입주·사용승인이 들어간 완료 단지는 빼고 진행 중인 정비구역만 쓴다 · 패널이 열릴 때 한 번만 받는다
+  const REDEV_URL = 'https://daesungauction.github.io/villa-deals/data/redev_zones.json';
+  const REDEV_DATA_DATE = '2026-09-10';
+  const REDEV_DONE_RE = /(준공|입주|사용승인)/;
+  let redevData = null;                    // { dataDate, zones: [{ name, kind, stage, sub, gu, lat, lng, r, polygon }] }
+  let redevLoading = null;
+  let redevAttempted = false;
+  let redevError = '';
+
   // 공시가 조회 상태
   const gongsiCache = new Map();      // articleNo → { status, price, min, max, exact, prefix, hoNames, basis, reason, error }
   const buildingHoCache = new Map();  // complexNumber|buildingNumber → [{ hoName, price, baseDate, exclusiveSpace, supplySpace }]
@@ -531,6 +542,60 @@
     const fl = escHtml(r.floor || '-');
     if (!v.isVirtual1F) return fl;
     return `${fl}<br><span class="v1f-badge">${escHtml(v.tag)}</span>`;
+  }
+
+  // ── 평수 셀: 전 모드·전 유형 통일 표기 — 윗줄 `건물 XX.X평` · 아랫줄 `대지 XX.X평` ──
+  //  · 빌라류(A05·A06·A07·C02): 건물 = 전용면적(r.sqm · r.pyeong) · 대지 = spaceInfo.landSpace
+  //  · 토지 기준 행(C03·D05·C04·F01): 건물 = 연면적(floorSpace → 없으면 supplySpace · 전유부 대지지분 보정 행은 통매매가 아니라 건물 -) · 대지 = 대지면적/대지지분(r.pyeong)
+  //  · 실제 API 값(> 0)이 없으면 추측하지 않고 `건물 -` · `대지 -` · 정렬 기준 r.pyeong 은 그대로(빌라류 전용평수 · 토지 기준 행 대지평수)
+  const SQM_PER_PYEONG = 3.305785;
+  function fmtAreaSqm(v) {
+    const n = Math.round(Number(v) * 10) / 10;
+    return Number.isFinite(n) && n > 0 ? String(n) : '';
+  }
+  function areaInfoFor(r) {
+    if (!r) return { isLand: false, bldSqm: 0, bldPyeong: null, landSqm: 0, landPyeong: null };
+    const isLand = !!r.type1;
+    let bldSqm = 0, landSqm = 0, bldPyeong = null, landPyeong = null;
+    if (isLand) {
+      if (!r.landShareNote) {
+        const fs = Number(r.floorSqm) || 0;
+        const ss = Number(r.supplySqm) || 0;
+        bldSqm = fs > 0 ? fs : (ss > 0 ? ss : 0);
+      }
+      const p = Number(r.pyeong) || 0;
+      if (p > 0) {
+        landPyeong = p;
+        landSqm = Number(r.landAreaSqm) || Number(r.landSqm) || 0;
+      }
+    } else {
+      const sqm = Number(r.sqm) || 0;
+      const p = Number(r.pyeong) || 0;
+      if (p > 0) { bldPyeong = p; bldSqm = sqm; }
+      else if (sqm > 0) { bldSqm = sqm; }
+      const ls = Number(r.landSqm) || 0;
+      if (ls > 0) { landSqm = ls; landPyeong = +(ls / SQM_PER_PYEONG).toFixed(1); }
+    }
+    if (bldPyeong == null && bldSqm > 0) bldPyeong = +(bldSqm / SQM_PER_PYEONG).toFixed(1);
+    return { isLand: isLand, bldSqm: bldSqm, bldPyeong: bldPyeong, landSqm: landSqm, landPyeong: landPyeong };
+  }
+  function areaCellInfo(r) {
+    const a = areaInfoFor(r);
+    const bldTxt = a.bldPyeong != null ? `건물 ${a.bldPyeong.toFixed(1)}평` : '건물 -';
+    const landTxt = a.landPyeong != null ? `대지 ${a.landPyeong.toFixed(1)}평` : '대지 -';
+    const parts = [];
+    if (a.bldPyeong != null) {
+      const sq = fmtAreaSqm(a.bldSqm);
+      parts.push(`건물${a.isLand ? ' 연면적' : ''} ${a.bldPyeong.toFixed(1)}평${sq ? ` (${sq}㎡)` : ''}`);
+    }
+    if (a.landPyeong != null) {
+      const sq = fmtAreaSqm(a.landSqm);
+      parts.push(`대지 ${a.landPyeong.toFixed(1)}평${sq ? ` (${sq}㎡)` : ''}`);
+    }
+    return {
+      html: `<div class="area-main">${bldTxt}</div><div class="area-sub">${landTxt}</div>`,
+      tip: parts.join(' · ')
+    };
   }
 
   // 목록 카드 + 상세 중개사 설명을 합쳐 실1층/공부반지 판정 (상세 설명이 있으면 함께 반영)
@@ -1086,20 +1151,191 @@
     return Number.isFinite(la) && Number.isFinite(ln) && la !== 0 && ln !== 0;
   }
 
-  // 역세권 셀: 직선 500m 이내 = `수유 320m`(초록 글씨) · 500m 밖/좌표 없음 = `-`
-  function stationCellHtml(r) {
-    if (!rowHasCoords(r)) return '<span class="st-none" title="위치 좌표 없음">-</span>';
+  // 역세권 상태 — 직선 500m 이내 = `수유 320m`(초록 글씨) · 500m 밖/좌표 없음 = `-`
+  function stationInfoFor(r) {
+    const noCoord = { state: 'nocoord', tip: '위치 좌표 없음', html: '<span class="st-none" title="위치 좌표 없음">-</span>' };
+    if (!rowHasCoords(r)) return noCoord;
     if (!Array.isArray(stationsData) || !stationsData.length) {
-      return `<span class="st-none" title="${stationsError ? '역 정보를 불러오지 못했습니다' : '역 정보 불러오는 중'}">-</span>`;
+      const msg = stationsError ? '역 정보를 불러오지 못했습니다' : '역 정보 불러오는 중';
+      return { state: stationsError ? 'error' : 'loading', tip: msg, html: `<span class="st-none" title="${msg}">-</span>` };
     }
     const near = nearestStation(r.lat, r.lng);
-    if (!near) return '<span class="st-none" title="위치 좌표 없음">-</span>';
+    if (!near) return noCoord;
     const meters = Math.round(near.dist);
     if (meters <= STATION_NEAR_M) {
       const tip = `${near.name}역 ${meters}m (직선 500m 이내 · OSM 좌표 기준)`;
-      return `<span class="st-near" title="${escHtml(tip)}">${escHtml(near.name)} ${meters}m</span>`;
+      return { state: 'near', tip, html: `<span class="st-near" title="${escHtml(tip)}">${escHtml(near.name)} ${meters}m</span>` };
     }
     const tip = `가장 가까운 역: ${near.name}역 ${meters}m`;
+    return { state: 'far', tip, html: `<span class="st-none" title="${escHtml(tip)}">-</span>` };
+  }
+
+  // 역세권 줄만 그린 HTML (기존 검증용 함수 이름 유지)
+  function stationCellHtml(r) {
+    return stationInfoFor(r).html;
+  }
+
+  // ── 재개발·정비구역 — data/redev_zones.json (서울시 공식 공간정보 · 2,079구역 폴리곤 · 2026-09-10 기준) ──
+  //  zones 는 우선순위 정렬(재개발 → 재건축 → 신통기획 → 모아타운 → 도심공공 → 정비구역) · polygon=[[[lat,lng],…],…] · r=중심 반경m
+  //  stage 에 준공·입주·사용승인이 들어간 완료 단지는 뺀다(진행 중인 정비구역만 표시) · 패널이 열릴 때 한 번만 받는다
+  function ensureRedevData() {
+    if (redevData || redevAttempted) return redevLoading;
+    redevAttempted = true;
+    redevLoading = fetch(REDEV_URL)
+      .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .then(j => {
+        if (!j || !Array.isArray(j.zones)) throw new Error('형식 오류');
+        const zones = [];
+        for (let i = 0; i < j.zones.length; i++) {
+          const z = j.zones[i];
+          if (!z || !Array.isArray(z.polygon) || !z.polygon.length) continue;
+          const stage = String(z.stage || '');
+          if (REDEV_DONE_RE.test(stage)) continue;   // 준공·입주·사용승인 완료 단지는 뺀다
+          const zLat = Number(z.lat), zLng = Number(z.lng);
+          if (!Number.isFinite(zLat) || !Number.isFinite(zLng)) continue;
+          zones.push({
+            name: String(z.name || ''), kind: String(z.kind || ''), stage: stage, sub: String(z.sub || ''),
+            gu: String(z.gu || ''), lat: zLat, lng: zLng, r: Number(z.r) || 0, polygon: z.polygon
+          });
+        }
+        redevData = { dataDate: String(j.dataDate || REDEV_DATA_DATE), zones: zones };
+        redevError = '';
+      })
+      .catch(e => { redevError = (e && e.message) ? e.message : '불러오기 실패'; })
+      .then(() => { redevLoading = null; refreshStationCells(); });
+    return redevLoading;
+  }
+
+  // 점(lat, lng)이 링 하나(ring=[[lat,lng],…]) 안인지 — 짝수-홀수(ray casting)
+  function inRing(lat, lng, ring) {
+    if (!Array.isArray(ring) || ring.length < 3) return false;
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const yi = Number(ring[i][0]), xi = Number(ring[i][1]);
+      const yj = Number(ring[j][0]), xj = Number(ring[j][1]);
+      if (!Number.isFinite(yi) || !Number.isFinite(xi) || !Number.isFinite(yj) || !Number.isFinite(xj)) continue;
+      if (((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+
+  // 폴리곤(링 배열) 판정 — 홀수 개 링 안이면 포함, 구멍(hole)처럼 두 번 겹치면 빠진다
+  function inRings(lat, lng, polygon) {
+    if (!Array.isArray(polygon)) return false;
+    let inside = false;
+    for (let k = 0; k < polygon.length; k++) {
+      if (inRing(lat, lng, polygon[k])) inside = !inside;
+    }
+    return inside;
+  }
+
+  // 매물 좌표가 들어 있는 첫 번째 구역 1개(우선순위 순서 그대로) — r 반경 선제 필터 후 폴리곤 판정
+  function matchRedevZone(lat, lng) {
+    if (!redevData || !Array.isArray(redevData.zones)) return null;
+    const la = Number(lat), ln = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(ln) || la === 0 || ln === 0) return null;
+    const zones = redevData.zones;
+    const mPerLat = 111194.93;
+    const mPerLng = mPerLat * Math.cos(la * Math.PI / 180) || mPerLat;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (z.r > 0) {
+        const lim = z.r + 10;   // 실측: 모든 꼭짓점이 중심에서 r 이내
+        if (Math.abs(z.lat - la) * mPerLat > lim) continue;
+        if (Math.abs(z.lng - ln) * mPerLng > lim) continue;
+      }
+      if (inRings(la, ln, z.polygon)) return z;
+    }
+    return null;
+  }
+
+  // 매물 설명(articleFeatureDescription · 상세 중개사 설명)의 재개발·정비 단서 — 부정·인접 표현이 붙은 것은 뺀다
+  //  주의: "재개발 아님·해제·제외·근처·인근·옆·앞·뒤" 처럼 아니라고 말하거나 옆 동네를 가리키는 문구는 단서로 쓰지 않는다
+  const REDEV_TEXT_CUES = [
+    { re: /재\s*개\s*발/g, kind: '재개발', label: '재개발?' },
+    { re: /신속\s*통합\s*기획|신통\s*기획/g, kind: '신통기획', label: '신통기획?' },
+    { re: /모아\s*타운/g, kind: '모아타운', label: '모아타운?' },
+    { re: /도심\s*공공/g, kind: '도심공공', label: '도심공공?' },
+    { re: /정비\s*구역/g, kind: '정비구역', label: '정비구역?' },
+    { re: /가로\s*주택\s*정비/g, kind: '가로주택정비', label: '가로주택?' },
+    { re: /재정비\s*촉진/g, kind: '재정비촉진', label: '재정비?' }
+  ];
+  const REDEV_NEG_AFTER_RE = /(?:아님|아닙|아니|아닌|아냐|없음|없다|없어|해제|제외|근처|인근|주변|옆|뒤|건너|반대|앞(?!두))/;
+  const REDEV_NEG_BEFORE_RE = /(?:인근|근처|주변|옆|뒤|건너|해제|제외|아님|아닌|아닙|아니)\s*(?:된|되는|하는|중인|한|있던|했던)?\s*$/;
+
+  function redevTextSource(r) {
+    if (!r) return '';
+    let t = String(r.featureDesc || '');
+    const cached = (typeof detailDescCache !== 'undefined' && r.articleNo) ? (detailDescCache.get(r.articleNo) || '') : '';
+    const extra = cached || String(r.realtorDesc || '');
+    if (extra) t = (t ? t + ' ' : '') + extra;
+    return t;
+  }
+
+  // 텍스트에서 긍정 재개발 단서 1개(우선순위 순) — 부정·인접 표현이 붙은 꼬리는 건너뛰고 다음 것을 본다
+  function findRedevTextCue(text) {
+    const t = String(text || '').replace(/\s+/g, ' ');
+    if (!t) return null;
+    for (let c = 0; c < REDEV_TEXT_CUES.length; c++) {
+      const cue = REDEV_TEXT_CUES[c];
+      cue.re.lastIndex = 0;
+      let m;
+      while ((m = cue.re.exec(t))) {
+        const after = t.slice(m.index + m[0].length).split(/[.,·/~\n;:!?]/)[0].slice(0, 16);
+        const before = t.slice(Math.max(0, m.index - 8), m.index);
+        if (REDEV_NEG_AFTER_RE.test(after) || REDEV_NEG_BEFORE_RE.test(before)) continue;
+        return { kind: cue.kind, label: cue.label, cue: m[0] };
+      }
+    }
+    return null;
+  }
+
+  // 배지 색 — 재개발·재건축·정비구역 = 파랑(#2563eb) · 신통기획·모아타운·도심공공 = 보라(#7c3aed)
+  function redevBadgeClass(kind) {
+    return (kind === '신통기획' || kind === '모아타운' || kind === '도심공공') ? 'rd-p' : 'rd-b';
+  }
+
+  // 재개발 표시 상태 — ① 매물 좌표가 폴리곤 안이면 공식 구역 배지(유형명) ② 아니면 매물 설명 단서 폴백(`재개발?` 등) ③ 없으면 none
+  function redevInfoFor(r) {
+    if (!redevData || !Array.isArray(redevData.zones)) {
+      return { state: redevError ? 'error' : 'loading', kind: '', badge: '', cls: '', tip: '' };
+    }
+    const z = rowHasCoords(r) ? matchRedevZone(r.lat, r.lng) : null;
+    if (z) {
+      const dd = redevData.dataDate || REDEV_DATA_DATE;
+      const tip = `${z.kind} · ${z.name} (${z.stage || '단계 미기재'}) · ${z.sub} · 서울시 공식 공간정보 기준(${dd})`;
+      return { state: 'zone', kind: z.kind, badge: z.kind, cls: redevBadgeClass(z.kind), tip: tip, zone: z };
+    }
+    const cue = findRedevTextCue(redevTextSource(r));
+    if (cue) {
+      const tip = `${cue.label} · 설명 단서 "${cue.cue}" · 매물 설명 기준 · 비서울 공식 폴리곤 미제공 / 확인 필요`;
+      return { state: 'text', kind: cue.kind, badge: cue.label, cls: redevBadgeClass(cue.kind) + ' rd-text', tip: tip, cue: cue };
+    }
+    return { state: 'none', kind: '', badge: '', cls: '', tip: '' };
+  }
+
+  function redevBadgeHtml(rd, extraTip) {
+    const tip = extraTip ? `${rd.tip} · ${extraTip}` : rd.tip;
+    return `<span class="rd-badge ${rd.cls}" title="${escHtml(tip)}">${escHtml(rd.badge)}</span>`;
+  }
+
+  // 8번째 열 `역세권/재개발` 셀 — 둘 다 있으면 위아래 2줄(위 역세권 · 아래 재개발 배지), 하나만 있으면 그것만, 둘 다 없으면 `-`
+  function stationRedevCellHtml(r) {
+    const st = stationInfoFor(r);
+    const rd = redevInfoFor(r);
+    const hasSt = st.state === 'near';
+    const hasRd = rd.state === 'zone' || rd.state === 'text';
+    if (hasSt && hasRd) {
+      return `<div class="st-line">${st.html}</div><div class="rd-line">${redevBadgeHtml(rd)}</div>`;
+    }
+    if (hasSt) return st.html;
+    if (hasRd) {
+      const extra = (st.state === 'far' || st.state === 'nocoord') ? st.tip : '';
+      return redevBadgeHtml(rd, extra);
+    }
+    const rdTxt = rd.state === 'loading' ? '재개발 정보 불러오는 중'
+      : (rd.state === 'error' ? '재개발 정보를 불러오지 못했습니다' : '재개발 해당 없음');
+    const tip = `${st.tip} · ${rdTxt}`;
     return `<span class="st-none" title="${escHtml(tip)}">-</span>`;
   }
 
@@ -1108,7 +1344,7 @@
       const tr = rowElByIndex(idx);
       if (!tr) return;
       const td = tr.querySelector('td.c-station');
-      if (td) td.innerHTML = stationCellHtml(r);
+      if (td) td.innerHTML = stationRedevCellHtml(r);
     });
   }
 
@@ -1422,6 +1658,8 @@
       else tr.removeAttribute('title');
       const td = tr.querySelector('td.c-floor');
       if (td) td.innerHTML = formatFloorCell(r);
+      const tdSt = tr.querySelector('td.c-station');
+      if (tdSt) tdSt.innerHTML = stationRedevCellHtml(r);
     });
   }
 
@@ -2246,7 +2484,7 @@
 #custom-villa-panel .vp-picked { margin-top:8px; min-height:15px; color:#666d75; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel .vp-progress { margin-top:4px; color:#02a84c; font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 0 18px; background:#ffffff; }
-#custom-villa-panel table.vp-table { width:100%; min-width:720px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+#custom-villa-panel table.vp-table { width:100%; min-width:760px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
 #custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#f8f9fa; color:#666d75; font-size:12px; font-weight:700; padding:9px 5px; white-space:nowrap; border-bottom:1px solid #e5e8eb; }
 #custom-villa-panel tbody td { padding:8px 5px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#333d4b; border-bottom:1px solid #f0f2f5; }
 #custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; padding-left:10px; }
@@ -2256,6 +2494,14 @@
 #custom-villa-panel td.c-station { white-space:normal; line-height:1.25; word-break:keep-all; }
 #custom-villa-panel .st-near { color:#02a84c; font-weight:700; }
 #custom-villa-panel .st-none { color:#8b95a1; font-size:12px; }
+#custom-villa-panel .st-line, #custom-villa-panel .rd-line { line-height:1.3; }
+#custom-villa-panel .rd-badge { display:inline-block; padding:0 4px; border-radius:4px; font-size:11px; font-weight:700; line-height:1.5; white-space:nowrap; }
+#custom-villa-panel .rd-b { color:#2563eb; background:#eff6ff; border:1px solid #bfdbfe; }
+#custom-villa-panel .rd-p { color:#7c3aed; background:#f5f3ff; border:1px solid #ddd6fe; }
+#custom-villa-panel .rd-text { border-style:dashed; }
+#custom-villa-panel td.c-area { line-height:1.25; }
+#custom-villa-panel .area-main { font-size:12px; font-weight:600; color:#333d4b; line-height:1.25; white-space:nowrap; }
+#custom-villa-panel .area-sub { font-size:10px; color:#6b7280; line-height:1.3; white-space:nowrap; }
 #custom-villa-panel th.c-gongsi-h, #custom-villa-panel td.c-gongsi { text-align:right; }
 #custom-villa-panel th.c-rh-h, #custom-villa-panel td.c-rh { text-align:right; }
 #custom-villa-panel th:last-child, #custom-villa-panel td:last-child { padding-right:10px; }
@@ -2555,7 +2801,7 @@
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 760px; max-width: 96vw; height: 72vh;
+        position: fixed; top: 56px; right: 48px; width: 780px; max-width: 96vw; height: 72vh;
         min-width: 640px; min-height: 260px;
         background: #ffffff; color: #222222; border: 1px solid #e5e8eb;
         border-radius: 12px; z-index: 999999;
@@ -2590,18 +2836,20 @@
       const titleAttr = tipBits.length
         ? ` title="${escHtml(tipBits.join(' · '))}"`
         : '';
+      const area = areaCellInfo(r);
+      const areaTitleAttr = area.tip ? ` title="${escHtml(area.tip)}"` : '';
 
       return `
         ${groupHeaderHtml}
         <tr class="${rowCls}" data-idx="${i}"${titleAttr}>
           <td class="c-dong">${escHtml(r.dongShort || r.dong)}${isTypeMode && isCoreDong(r.dongShort || r.dong) ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : ''}</td>
-          <td class="c-num">${r.pyeong.toFixed(1)}평</td>
+          <td class="c-num c-area"${areaTitleAttr}>${area.html}</td>
           <td class="c-num c-pp"${r.type1 ? ` title="${escHtml('토지 평당가 · 매매가 ÷ 대지 평수' + (r.landShareNote ? ' (' + r.landShareNote + ')' : ''))}"` : ''}>${r.perPyeong.toLocaleString()}</td>
           <td class="c-num c-price">${formatManwon(r.priceManwon)}</td>
           <td class="c-gongsi">${gongsiCellHtml(r)}</td>
           <td class="c-rh">${rhCellHtml(r)}</td>
           <td class="c-floor">${formatFloorCell(r)}</td>
-          <td class="c-station">${stationCellHtml(r)}</td>
+          <td class="c-station">${stationRedevCellHtml(r)}</td>
           <td class="c-num c-year">${escHtml(r.yearBuilt)}</td>
           <td class="c-num c-room">${escHtml(r.roomsBath)}</td>
         </tr>
@@ -2646,16 +2894,16 @@
         <div id="villa-table-wrap">
           <table class="vp-table">
             <colgroup>
-              <col style="width:10.5%">
-              <col style="width:8%">
               <col style="width:10%">
-              <col style="width:10.5%">
-              <col style="width:13.5%">
-              <col style="width:13.5%">
-              <col style="width:9.5%">
               <col style="width:11.5%">
+              <col style="width:8.5%">
+              <col style="width:10.5%">
+              <col style="width:12.5%">
+              <col style="width:12.5%">
+              <col style="width:9%">
+              <col style="width:13%">
               <col style="width:6%">
-              <col style="width:7%">
+              <col style="width:6.5%">
             </colgroup>
             <thead>
               <tr>
@@ -2666,7 +2914,7 @@
                 <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -)">공시가 · 비율</th>
                 <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편)' : rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
-                <th class="c-station-h" title="가장 가까운 전철역까지 직선거리(Haversine) 500m 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 500m 밖/좌표 없음은 -">역세권</th>
+                <th class="c-station-h" title="역세권: 가장 가까운 전철역까지 직선거리(Haversine) 500m 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 500m 밖/좌표 없음은 - ｜ 재개발: 서울시 공식 공간정보(data/redev_zones.json · 2,079구역 폴리곤 · 2026-09-10) 안이면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 준공·입주·사용승인 완료 단지는 뺌) · 비서울은 매물 설명 단서로 '재개발?'(확인 필요) · 둘 다면 위아래 2줄">역세권/재개발</th>
                 <th class="c-num">연식</th>
                 <th class="c-num">방/욕</th>
               </tr>
@@ -2721,6 +2969,7 @@
 
     ensureRhData();
     ensureStationsData();
+    ensureRedevData();
     updateGongsiButtons();
     syncReopenButton(displayRows.length);
   }
@@ -2857,10 +3106,11 @@
   regionBtnRow.style.cssText = 'display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; max-width: calc(100vw - 24px);';
   btnBar.appendChild(regionBtnRow);
 
-  // 툴팁 공통 꼬리 — 표 열 10개 구성과 역세권(직선 500m) 열 안내
+  // 툴팁 공통 꼬리 — 표 열 10개 구성 · 평수(건물/대지) · 역세권/재개발 열 안내
   const BTN_TIP_COLUMNS = [
-    '■ 표 열(10개): 동 · 평수 · 평당가 · 가격 · 공시가·비율 · 실거래추정 · 층 · 역세권 · 연식 · 방/욕',
-    '■ 역세권(직선 500m): 가장 가까운 전철역까지 직선거리(Haversine) 500m 이내면 초록 글씨로 역명·거리(예: 수유 320m) 표시 · OSM 전철역 좌표(data/stations.json 988역) 기준 · 500m 밖이거나 좌표가 없으면 - · 칸에 마우스를 대면 "수유역 320m (직선 500m 이내 · OSM 좌표 기준)" 또는 "가장 가까운 역: ○○역 740m" 로 자세히 표시'
+    '■ 표 열(10개): 동 · 평수 · 평당가 · 가격 · 공시가·비율 · 실거래추정 · 층 · 역세권/재개발 · 연식 · 방/욕',
+    '■ 평수(건물 / 대지): 윗줄 `건물 XX.X평` — 빌라류(A05·A06·A07·C02)는 전용면적, 단독·다가구·전원주택·상가주택·재개발(C03·D05·C04·F01)은 연면적(floorSpace·supplySpace) · 아랫줄 `대지 XX.X평` — 대지면적·대지지분(spaceInfo.landSpace) · 실제 API 면적값이 있을 때만 표시하고 없으면 `건물 -` · `대지 -` 로 두고 추측하지 않음 · 정렬은 기존 평수(빌라류 전용 · 토지 기준 행 대지) 기준 그대로',
+    '■ 역세권/재개발: ① 역세권 — 가장 가까운 전철역까지 직선거리(Haversine) 500m 이내면 초록 글씨로 역명·거리(예: 수유 320m) 표시 · OSM 전철역 좌표(data/stations.json 988역) 기준 · 500m 밖이거나 좌표가 없으면 - · 칸에 마우스를 대면 "수유역 320m (직선 500m 이내 · OSM 좌표 기준)" 또는 "가장 가까운 역: ○○역 740m" 로 자세히 표시 ② 재개발 — 서울시 공식 공간정보(data/redev_zones.json · 서울 2,079구역 폴리곤 · 2026-09-10 기준)에 매물 좌표가 들어가면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 준공·입주·사용승인 완료 단지는 뺌) 표시, 폴리곤 밖이거나 경기·인천·지방이면 매물 설명의 재개발·신통기획·모아타운·정비구역·도심공공·가로주택정비·재정비촉진 단서로 `재개발?` 같은 물음표 배지(툴팁에 확인 필요) · 둘 다 해당하면 위아래 2줄, 둘 다 없으면 -'
   ];
 
   // 유형1·유형3 전국 핵심지 버튼 2종 (네이버 그린 라이트 아웃라인) — 버튼은 총 5개(유형 2 + 지역 자동 3)
