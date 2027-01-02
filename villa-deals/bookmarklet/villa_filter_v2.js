@@ -160,6 +160,15 @@
   const TYPE1_MIN_LAND_MED = 700;                     // 동별 토지 평당가 중간값 700만 초과 지역만
   const TYPE1_MIN_DISCOUNT = -30;                     // 토지 평당가 중간값 대비 -30% 이하
   const TYPE1_MIN_PYEONG = 10;                        // 대지면적(없으면 전용·연면적) 10평 이상
+  // 유형1 위장·부분 매매 필터(2027-01-02 유형1 40건 상세 실물 대조 실측)
+  //  · 목록 요약(articleName + articleFeatureDescription)에 빌라·다세대·연립·호실·원룸 등 비-단독/다가구 단서
+  //  · 부분 매매 단서: 건물만·건물부분·부분매매·부속토지·지분·층만·세대만·호실매매
+  //  · 상세 중개사 설명(ArticleRealtorDescription)의 같은 단서(빌라·아파트는 중개사 홍보문 오탐이 있어 요약에서만 봄)
+  //  · 구조적 단서: 연면적 > 대지×1.5 인데 동네 토지 평당가 대비 -75% 이하
+  const TYPE1_FAKE_SUMMARY_RE = /(다세대|연립\s*주택|연립|빌라|도시형\s*생활|도생|구분\s*등기|오피스텔|호실|전유|원룸|투룸|쓰리룸|고시원)/;
+  const TYPE1_PARTIAL_RE = /(건물\s*만|건물\s*부분|부분\s*만?\s*매매|부속\s*토지|토지\s*지분|지분\s*매매|층\s*만|세대\s*만|호실\s*매매)/;
+  const TYPE1_FAKE_DETAIL_RE = /(다세대|연립\s*주택|도시형\s*생활|도생|구분\s*등기|오피스텔|호실|전유|원룸|투룸|쓰리룸|고시원)/;
+  const TYPE1_CUE_TYPES = ['C03', 'D05'];              // 위장·부분매매 필터를 적용하는 유형(단독/다가구·상가주택)
   const METRO_SIDO = new Set(['서울', '인천', '경기']);
 
   const AUTO25_MAX_RATIO = 130;            // 자동 순회 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
@@ -873,6 +882,48 @@
     return { ok: true, mode: 'whole', landSqm: land, wholeLandSqm: land, note: '' };
   }
 
+  // 유형1 위장·부분매매 단서 — 목록 요약(articleName + articleFeatureDescription) 기준. 없으면 ''
+  function type1FakeTextCue(r) {
+    if (!r) return '';
+    const name = String(r.articleName || '');
+    if (/아파트/.test(name)) return '매물명 아파트';
+    const feat = String(r.featureDesc || '');
+    const own = name + ' ' + feat;
+    const m1 = own.match(TYPE1_FAKE_SUMMARY_RE);
+    if (m1) return '위장 단서: ' + m1[0];
+    const m2 = own.match(TYPE1_PARTIAL_RE);
+    if (m2) return '부분 매매 단서: ' + m2[0];
+    return '';
+  }
+
+  // 유형1 위장·부분매매 단서 — 상세 중개사 설명(ArticleRealtorDescription) 기준. 없으면 ''
+  function type1FakeDetailCue(desc) {
+    const d = String(desc || '');
+    if (!d) return '';
+    const m1 = d.match(TYPE1_FAKE_DETAIL_RE);
+    if (m1) return '상세 위장 단서: ' + m1[0];
+    const m2 = d.match(TYPE1_PARTIAL_RE);
+    if (m2) return '상세 부분 매매 단서: ' + m2[0];
+    return '';
+  }
+
+  // 유형1 구조적 부분매매 — 연면적이 대지의 1.5배를 넘는데 토지 평당가가 동네 기준 대비 -75% 이하. 없으면 ''
+  function type1FakeStructural(r) {
+    if (!r) return '';
+    const land = Number(r.landAreaSqm) || 0;
+    const fs = Number(r.floorSqm) || 0;
+    const d = Number(r.landDiff);
+    if (land > 0 && fs > land * 1.5 && Number.isFinite(d) && d <= -75) {
+      return `구조적 부분 매매: 연면적 ${Math.round(fs)}㎡ > 대지 ${Math.round(land)}㎡×1.5 · ${d}%`;
+    }
+    return '';
+  }
+
+  // 유형1 필터 적용 대상 유형인지(단독/다가구 C03 · 상가주택 D05)
+  function type1CueTarget(r) {
+    return !!r && TYPE1_CUE_TYPES.indexOf(String(r.realEstateType || '').toUpperCase()) >= 0;
+  }
+
   // 자동 순회 3개 모드(서울·경기·인천) 전용 사전 필터 — 표에 넣고 공시가를 조회하기 전에 여기서 먼저 거른다.
   //  · 읍·면·리 법정동 매물
   //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
@@ -1366,6 +1417,16 @@
     } catch (e) { /* 상세 설명은 보조 정보라 실패해도 무시 */ }
   }
 
+  // 유형1 후보의 상세 중개사 설명(ArticleRealtorDescription)을 읽어 위장·부분매매 단서를 확인 — 없으면 ''
+  async function ensureType1DetailCheck(r) {
+    if (!r || !r.articleNo) return '';
+    if (!detailDescCache.has(r.articleNo)) {
+      await loadDetailDescription(r.articleNo);
+      await sleep(180 + Math.random() * 180);
+    }
+    return type1FakeDetailCue(detailDescCache.get(r.articleNo) || '');
+  }
+
   async function lookupGongsiForArticle(articleNo, rowHint) {
     if (!articleNo) return;
     const cached = gongsiCache.get(articleNo);
@@ -1595,6 +1656,7 @@
 
     const text = [info.articleName, info.complexName, info.nonComplexBuildingName, detail.articleFeatureDescription, detail.floorInfo]
       .filter(Boolean).map(String).join(' ').replace(/\s+/g, ' ').trim();
+    const featureDesc = String(detail.articleFeatureDescription || '').replace(/\s+/g, ' ').trim();
     const v1 = detectVirtualFirstFloor(text);
 
     // 방/욕: 항목에 필드가 있으면 그대로, 없으면 카드 텍스트에서 추출(DOM 수집과 같은 기준)
@@ -1650,6 +1712,7 @@
       landShareNote: '',
       buildingType: info.buildingType || (info.articleDetail && info.articleDetail.buildingType) || '',
       articleName: info.articleName || '',
+      featureDesc,
       articleNo,
       text,
       el: null,
@@ -1869,15 +1932,26 @@
       if (mySession !== auto25Session) return;
       if (auto25Stop) break;
 
+      const type1Candidates = [];
       items.forEach(it => {
         const r = auto25RowFromItem(it, gu.name, gu.sido || region.sido);
         if (!r) return;
         if (auto25Map.has(r.articleNo)) return; // articleNo 중복 제거
         if (!prepareMetroFixedRow(r)) return;   // 고정 조건 행 준비(단독/다가구 등은 토지 평당가 기준·부분 매매 거르기)
-        if (!auto25PreFilterPass(r)) return;   // 10평 미만 · 실거래추정 -30% 이하 아님 · 표본 부족 → 조용히 건너뜀 (공시가 API 호출도 안 함)
+        if (!auto25PreFilterPass(r)) return;   // 10평 미만 · 실거래추정 -30% 이하 아님 · 표본 부족 → 건너뜀
+        if (r.type1 && type1CueTarget(r)) { type1Candidates.push(r); return; }
         auto25Map.set(r.articleNo, r);
         if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) auto25Hidden.add(r.articleNo);
       });
+      for (const c of type1Candidates) {
+        if (auto25Stop || mySession !== auto25Session) break;
+        if (auto25Map.has(c.articleNo)) continue;
+        if (type1FakeTextCue(c) || type1FakeStructural(c)) continue;   // 위장 빌라·다세대·부분매매는 표시하지 않음
+        const detailCue = await ensureType1DetailCheck(c);
+        if (mySession !== auto25Session) return;
+        if (detailCue) continue;
+        auto25Map.set(c.articleNo, c);
+      }
       rerenderAuto25();
       updateAuto25UI();
 
@@ -1978,6 +2052,7 @@
       if (mySession !== auto25Session) return;
       if (auto25Stop) break;
 
+      const type1Candidates = [];
       items.forEach(it => {
         const r = auto25RowFromItem(it, gu.name, gu.sido);
         if (!r) return;
@@ -1996,13 +2071,22 @@
           r.type1Kind = type1KindOfRow(r);
           r.landShareNote = ls.note || '';
           if (!type1PreFilterPass(r)) return;
-          auto25Map.set(r.articleNo, r);
+          if (type1FakeTextCue(r) || type1FakeStructural(r)) return;   // 위장 빌라·다세대·부분매매는 표시하지 않음
+          type1Candidates.push(r);
         } else {
           if (!auto25PreFilterPass(r)) return;
           auto25Map.set(r.articleNo, r);
           if (auto25RowRatioDone(r) > AUTO25_MAX_RATIO) auto25Hidden.add(r.articleNo);
         }
       });
+      for (const c of type1Candidates) {
+        if (auto25Stop || mySession !== auto25Session) break;
+        if (auto25Map.has(c.articleNo)) continue;
+        const detailCue = await ensureType1DetailCheck(c);
+        if (mySession !== auto25Session) return;
+        if (detailCue) continue;
+        auto25Map.set(c.articleNo, c);
+      }
       rerenderAuto25();
       updateAuto25UI();
 
