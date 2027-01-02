@@ -244,13 +244,16 @@
   let stationsAttempted = false;
   let stationsError = '';
 
-  // ── 재개발·정비구역 폴리곤 — data/redev_zones.json (서울시 공식 공간정보 OA-22712 · 2,079구역 · 기준일 2026-09-10) ──
+  // ── 재개발·정비구역 폴리곤 — data/redev_zones.json (전국 3,559구역 = 서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480 · CC BY · 2026-12-09 기준) ──
+  //  서울 2,079구역 = 서울시 공식 공간정보 OA-22712 (기준일 2026-09-10) · 유형·추진단계·세부유형 상세
+  //  비서울 1,480구역 = 국토교통부 VWorld 용도지역지구정보 정비구역 (CC BY · 기준일 2026-12-09) · stage 빈값(추진단계 정보 없음) · kind '정비구역' · region 이 '서울'이 아니면 VWorld 구역
   //  zones 는 우선순위 정렬(재개발 → 재건축 → 신통기획 → 모아타운 → 도심공공 → 정비구역) · polygon=[[[lat,lng],…],…] · r=중심 반경m
-  //  stage 에 준공·입주·사용승인이 들어간 완료 단지는 빼고 진행 중인 정비구역만 쓴다 · 패널이 열릴 때 한 번만 받는다
+  //  stage 에 준공·입주·사용승인이 들어간 완료 단지는 빼고 진행 중인 정비구역만 쓴다 · 패널이 열릴 때 한 번만 받는다 · 5개 버튼 전부 같은 폴리곤 매칭
   const REDEV_URL = 'https://daesungauction.github.io/villa-deals/data/redev_zones.json';
-  const REDEV_DATA_DATE = '2026-09-10';
+  const REDEV_DATA_DATE = '2026-09-10';        // 서울 OA-22712 기준일
+  const REDEV_VWORLD_DATE = '2026-12-09';      // 국토교통부 VWorld 비서울 기준일
   const REDEV_DONE_RE = /(준공|입주|사용승인)/;
-  let redevData = null;                    // { dataDate, zones: [{ name, kind, stage, sub, gu, lat, lng, r, polygon }] }
+  let redevData = null;                    // { dataDate, vworldDataDate, zones: [{ name, kind, stage, sub, region, gu, noticeDate, lat, lng, r, polygon }] }
   let redevLoading = null;
   let redevAttempted = false;
   let redevError = '';
@@ -1406,7 +1409,7 @@
     return stationInfoFor(r).html;
   }
 
-  // ── 재개발·정비구역 — data/redev_zones.json (서울시 공식 공간정보 · 2,079구역 폴리곤 · 2026-09-10 기준) ──
+  // ── 재개발·정비구역 — data/redev_zones.json (전국 3,559구역 폴리곤 = 서울 OA-22712 상세 2,079 + 국토교통부 VWorld 비서울 1,480 · CC BY · 2026-12-09 기준) ──
   //  zones 는 우선순위 정렬(재개발 → 재건축 → 신통기획 → 모아타운 → 도심공공 → 정비구역) · polygon=[[[lat,lng],…],…] · r=중심 반경m
   //  stage 에 준공·입주·사용승인이 들어간 완료 단지는 뺀다(진행 중인 정비구역만 표시) · 패널이 열릴 때 한 번만 받는다
   function ensureRedevData() {
@@ -1426,10 +1429,11 @@
           if (!Number.isFinite(zLat) || !Number.isFinite(zLng)) continue;
           zones.push({
             name: String(z.name || ''), kind: String(z.kind || ''), stage: stage, sub: String(z.sub || ''),
-            gu: String(z.gu || ''), lat: zLat, lng: zLng, r: Number(z.r) || 0, polygon: z.polygon
+            region: String(z.region || ''), gu: String(z.gu || ''), noticeDate: String(z.noticeDate || ''),
+            lat: zLat, lng: zLng, r: Number(z.r) || 0, polygon: z.polygon
           });
         }
-        redevData = { dataDate: String(j.dataDate || REDEV_DATA_DATE), zones: zones };
+        redevData = { dataDate: String(j.dataDate || REDEV_DATA_DATE), vworldDataDate: String(j.vworldDataDate || REDEV_VWORLD_DATE), zones: zones };
         redevError = '';
       })
       .catch(e => { redevError = (e && e.message) ? e.message : '불러오기 실패'; })
@@ -1527,19 +1531,31 @@
   }
 
   // 재개발 표시 상태 — ① 매물 좌표가 폴리곤 안이면 공식 구역 배지(유형명) ② 아니면 매물 설명 단서 폴백(`재개발?` 등) ③ 없으면 none
+  // 비서울 VWorld 구역인가 — region 이 '서울'이 아니면 국토교통부 VWorld 구역(추진단계 정보 없음 · 전부 '정비구역')
+  function isVworldRedevZone(z) {
+    return !!(z && z.region && z.region !== '서울');
+  }
+
   function redevInfoFor(r) {
     if (!redevData || !Array.isArray(redevData.zones)) {
       return { state: redevError ? 'error' : 'loading', kind: '', badge: '', cls: '', tip: '' };
     }
     const z = rowHasCoords(r) ? matchRedevZone(r.lat, r.lng) : null;
     if (z) {
-      const dd = redevData.dataDate || REDEV_DATA_DATE;
-      const tip = `${z.kind} · ${z.name} (${z.stage || '단계 미기재'}) · ${z.sub} · 서울시 공식 공간정보 기준(${dd})`;
+      let tip;
+      if (isVworldRedevZone(z)) {
+        const vd = redevData.vworldDataDate || REDEV_VWORLD_DATE;
+        const where = [z.region, z.gu].filter(Boolean).join(' ');
+        tip = `${z.kind} · ${z.name}${where ? ' (' + where + ')' : ''} · ${z.sub} · 국토교통부 VWorld · ${vd} 기준 (추진단계 정보 없음)`;
+      } else {
+        const dd = redevData.dataDate || REDEV_DATA_DATE;
+        tip = `${z.kind} · ${z.name} (${z.stage || '단계 미기재'}) · ${z.sub} · 서울시 공식 공간정보 기준(${dd})`;
+      }
       return { state: 'zone', kind: z.kind, badge: z.kind, cls: redevBadgeClass(z.kind), tip: tip, zone: z };
     }
     const cue = findRedevTextCue(redevTextSource(r));
     if (cue) {
-      const tip = `${cue.label} · 설명 단서 "${cue.cue}" · 매물 설명 기준 · 비서울 공식 폴리곤 미제공 / 확인 필요`;
+      const tip = `${cue.label} · 설명 단서 "${cue.cue}" · 매물 설명 기준 · 공식 폴리곤 밖 / 확인 필요`;
       return { state: 'text', kind: cue.kind, badge: cue.label, cls: redevBadgeClass(cue.kind) + ' rd-text', tip: tip, cue: cue };
     }
     return { state: 'none', kind: '', badge: '', cls: '', tip: '' };
@@ -3225,7 +3241,7 @@
                 <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -)">공시가 · 비율</th>
                 <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편) · 1년 0건 동은 5년 실거래 기준(2022~2026) · 5년도 0건인 ⭐ 핵심지 동은 동 5년 0건 → 구 중간값 추정치' : rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
-                <th class="c-station-h" title="역세권: 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 1km 밖/좌표 없음은 - ｜ 재개발: 서울시 공식 공간정보(data/redev_zones.json · 2,079구역 폴리곤 · 2026-09-10) 안이면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 준공·입주·사용승인 완료 단지는 뺌) · 비서울은 매물 설명 단서로 '재개발?'(확인 필요) · 둘 다면 위아래 2줄">역세권/재개발</th>
+                <th class="c-station-h" title="역세권: 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 1km 밖/좌표 없음은 - ｜ 재개발: 전국 재개발·정비구역 공식 폴리곤 3,559구역(서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480, CC BY · data/redev_zones.json · 서울 2026-09-10 · VWorld 2026-12-09) 안이면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 서울은 준공·입주·사용승인 완료 단지 뺌 · 비서울 VWorld는 툴팁에 국토교통부 VWorld · 2026-12-09 기준 (추진단계 정보 없음)) · 폴리곤 밖이면 매물 설명 단서로 '재개발?'(확인 필요) · 둘 다면 위아래 2줄">역세권/재개발</th>
                 <th class="c-num">연식</th>
                 <th class="c-num">방/욕</th>
               </tr>
@@ -3426,7 +3442,7 @@
   const BTN_TIP_COLUMNS = [
     '■ 표 열(10개): 동 · 평수 · 평당가 · 가격 · 공시가·비율 · 실거래추정 · 층 · 역세권/재개발 · 연식 · 방/욕',
     '■ 평수(건물 / 대지): 윗줄 `건물 XX.X평` — 빌라류(A05·A06·A07·C02)는 전용면적, 단독·다가구·전원주택·상가주택·재개발(C03·D05·C04·F01)은 연면적(floorSpace·supplySpace) · 아랫줄 `대지 XX.X평` — 대지면적·대지지분(spaceInfo.landSpace) · 실제 API 면적값이 있을 때만 표시하고 없으면 `건물 -` · `대지 -` 로 두고 추측하지 않음 · 정렬은 기존 평수(빌라류 전용 · 토지 기준 행 대지) 기준 그대로',
-    '■ 역세권/재개발: ① 역세권 — 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 초록 글씨로 역명·거리(예: 수유 320m) 표시 · OSM 전철역 좌표(data/stations.json 988역) 기준 · 1km 밖이거나 좌표가 없으면 - · 칸에 마우스를 대면 "수유역 320m (직선 1km 이내 · OSM 좌표 기준)" 또는 "가장 가까운 역: ○○역 1,100m" 로 자세히 표시 ② 재개발 — 서울시 공식 공간정보(data/redev_zones.json · 서울 2,079구역 폴리곤 · 2026-09-10 기준)에 매물 좌표가 들어가면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 준공·입주·사용승인 완료 단지는 뺌) 표시, 폴리곤 밖이거나 경기·인천·지방이면 매물 설명의 재개발·신통기획·모아타운·정비구역·도심공공·가로주택정비·재정비촉진 단서로 `재개발?` 같은 물음표 배지(툴팁에 확인 필요) · 둘 다 해당하면 위아래 2줄, 둘 다 없으면 -'
+    '■ 역세권/재개발: ① 역세권 — 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 초록 글씨로 역명·거리(예: 수유 320m) 표시 · OSM 전철역 좌표(data/stations.json 988역) 기준 · 1km 밖이거나 좌표가 없으면 - · 칸에 마우스를 대면 "수유역 320m (직선 1km 이내 · OSM 좌표 기준)" 또는 "가장 가까운 역: ○○역 1,100m" 로 자세히 표시 ② 재개발 — 전국 재개발·정비구역 공식 폴리곤 3,559구역 (서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480, CC BY · data/redev_zones.json · 서울 2026-09-10 · VWorld 2026-12-09)에 매물 좌표가 들어가면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 서울은 준공·입주·사용승인 완료 단지 뺌 · 비서울 VWorld 구역은 툴팁에 국토교통부 VWorld · 2026-12-09 기준 (추진단계 정보 없음)) 표시, 폴리곤 밖이면 매물 설명의 재개발·신통기획·모아타운·정비구역·도심공공·가로주택정비·재정비촉진 단서로 `재개발?` 같은 물음표 배지(툴팁에 확인 필요) · 둘 다 해당하면 위아래 2줄, 둘 다 없으면 -'
   ];
 
   // 유형1·유형3 전국 핵심지 버튼 2종 (네이버 그린 라이트 아웃라인) — 버튼은 총 5개(유형 2 + 지역 자동 3)

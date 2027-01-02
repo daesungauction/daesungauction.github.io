@@ -49,6 +49,10 @@
   python3 build_redev_zones.py --check --wms-cross  # + 서울도시공간포털 ArcGIS WMS 중심과 교차검증(네트워크)
 
 필요 패키지: pyshp, pyproj, shapely, openpyxl (예: pip install pyshp pyproj shapely openpyxl)
+
+전국 병합(서울 2,079 + 국토교통부 VWorld 비서울 1,480 = 3,559구역): 이 스크립트는 서울 2,079구역 원천만 만든다.
+서울 파일을 갱신한 뒤에는 `python3 tools/merge_redev_national.py` 로 VWorld 비서울 스테이징을 이어 붙인다
+(data/redev_zones.json 헤더에 sources·totalCount·seoulCount·nationalVworldCount·vworldDataDate 기록).
 """
 import argparse
 import collections
