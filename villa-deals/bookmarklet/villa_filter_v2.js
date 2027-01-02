@@ -2725,8 +2725,8 @@
     syncReopenButton(displayRows.length);
   }
 
-  // ── 6개 버튼 커스텀 툴팁(#villa-btn-tooltip) ──
-  //  브라우저 기본 title 툴팁은 긴 설명을 잘라 버리므로, 6개 버튼의 자세한 설명은 data-villa-tip 에 담고
+  // ── 5개 버튼 커스텀 툴팁(#villa-btn-tooltip) ──
+  //  브라우저 기본 title 툴팁은 긴 설명을 잘라 버리므로, 5개 버튼의 자세한 설명은 data-villa-tip 에 담고
   //  마우스를 대거나(mouseenter) 키보드로 포커스를 주면(focus) 화면 위에 뜨는 흰 카드로 보여 준다.
   //  위치는 버튼 사각형(getBoundingClientRect)을 기준으로 뷰포트 안에 들어오게 위/아래·좌/우를 자동 보정하고,
   //  내용이 화면 높이보다 길면 폭을 넓혀(최대 720px) 높이를 줄인 뒤 그래도 길면 화면 안에서 스크롤되게 한다.
