@@ -191,6 +191,7 @@
   let auto25CurRatio = 0;                  // 현재 구 내 진행 비율(0~1) — 공시가 순차조회 진행에 따라 상승
   let auto25Session = 0;                   // 순회 세션(일반 매물 수집을 시작하면 진행 중 순회를 무효화)
   let auto25Program = 'metro';             // 진행 중/마지막 자동 모드: 'metro' | 'type3' | 'type1'
+  let auto25Resume = null;                 // ■ 중지 후 ▶ 이어서 재개 정보: { program, region, nextIdx, total, progressLabel } — nextIdx = 이어서 시작할 0-based 구 인덱스
 
   // 유형1 단독·다가구 토지 평당가 통계(sh_estimate.json) — 유형1 버튼을 처음 누를 때 한 번만 받는다
   const SH_ESTIMATE_URL = 'https://daesungauction.github.io/villa-deals/data/sh_estimate.json';
@@ -487,6 +488,7 @@
     auto25Hidden.clear();
     auto25Progress = { idx: 0, name: '', total: 0, done: false, stopped: false, progressLabel: '' };
     auto25CurRatio = 0;
+    auto25Resume = null;
     updateAuto25UI();
 
     const btn = document.getElementById('custom-villa-collector');
@@ -2094,6 +2096,32 @@
     return null;
   }
 
+  // ── ▶ 이어서 재개 (■ 중지 후 같은 버튼으로 이어서 조회) ──
+  //  조기 중지(stoppedEarly) 시 auto25Resume = { program, region, nextIdx, total, progressLabel } 를 저장한다.
+  //  nextIdx 는 다시 시작할 0-based 구 인덱스 — 그 구를 끝까지 마치지 못했으면 그 구(i), 마친 뒤 다음 구로 넘어가기 전에 멈췄으면 i + 1.
+  function auto25ResumeMatches(program, regionKey) {
+    if (!auto25Resume) return false;
+    if (auto25Resume.program !== program) return false;
+    if (program === 'metro' && auto25Resume.region !== regionKey) return false;
+    return auto25Resume.nextIdx >= 0 && auto25Resume.nextIdx < auto25Resume.total;
+  }
+
+  function auto25ResumeButtonText(r) {
+    return `▶ 이어서 (${r.nextIdx + 1}/${r.total})`;
+  }
+
+  function auto25ResumeTip(r) {
+    return `멈춘 ${r.nextIdx + 1}/${r.total} 지점부터 이어서 조회`;
+  }
+
+  // 헤더 ▶ 이어서 버튼 — 저장된 프로그램(metro 는 지역, type1·type3 는 유형 모드)으로 이어서 실행
+  function resumeAuto25() {
+    if (auto25Running || !auto25Resume) return null;
+    const r = auto25Resume;
+    if (r.program === 'metro') return runAuto25(r.region, { resume: true });
+    return runTypeAuto(r.program, { resume: true });
+  }
+
   function updateAuto25UI() {
     const pctEl = document.getElementById('villa-auto25-pct');
     if (pctEl) {
@@ -2103,6 +2131,17 @@
     }
     const stopBtn = document.getElementById('btn-stop-auto25');
     if (stopBtn) stopBtn.style.display = auto25Running ? '' : 'none';
+    // 헤더 ▶ 이어서(#villa-auto25-resume) — ■ 중지 자리(진행줄 옆)에 조기 중지 상태(!auto25Running && auto25Resume)일 때만 보인다
+    const resumeBtn = document.getElementById('villa-auto25-resume');
+    if (resumeBtn) {
+      const showResume = !auto25Running && !!auto25Resume && auto25Resume.nextIdx < auto25Resume.total;
+      resumeBtn.style.display = showResume ? '' : 'none';
+      if (showResume) {
+        const tip = auto25ResumeTip(auto25Resume);
+        resumeBtn.title = tip;
+        resumeBtn.setAttribute('data-villa-tip', tip);
+      }
+    }
     const gongsiBtn = document.getElementById('btn-gongsi-all');
     if (gongsiBtn) gongsiBtn.style.display = (auto25Running || (auto25Mode && auto25Program === 'type1')) ? 'none' : '';
     REGION_KEYS.forEach(key => {
@@ -2115,7 +2154,8 @@
         btnEl.style.color = '#ffffff';
         btnEl.style.border = '1.5px solid #dc2626';
       } else {
-        btnEl.textContent = region.btnText;
+        // 조기 중지된 바로 그 버튼만 ▶ 이어서 (k/N) 로 바뀐다 — 다른 버튼은 기존 텍스트(누르면 처음부터 새로 시작)
+        btnEl.textContent = (!auto25Running && auto25ResumeMatches('metro', key)) ? auto25ResumeButtonText(auto25Resume) : region.btnText;
         btnEl.style.background = '#ffffff';
         btnEl.style.color = '#02a84c';
         btnEl.style.border = '1.5px solid #03c75a';
@@ -2134,7 +2174,7 @@
         el.style.color = '#ffffff';
         el.style.border = '1.5px solid #dc2626';
       } else {
-        el.textContent = t.text;
+        el.textContent = (!auto25Running && auto25ResumeMatches(t.key, t.key)) ? auto25ResumeButtonText(auto25Resume) : t.text;
         el.style.background = '#ffffff';
         el.style.color = '#02a84c';
         el.style.border = '1.5px solid #03c75a';
@@ -2201,7 +2241,7 @@
     return out;
   }
 
-  async function runAuto25(regionKey) {
+  async function runAuto25(regionKey, opts) {
     const key = REGION_SETS[regionKey] ? regionKey : 'seoul';
     if (auto25Running && auto25Region === key) { auto25Stop = true; updateAuto25UI(); return; }
     if (auto25Running) {
@@ -2213,16 +2253,27 @@
     }
 
     const region = REGION_SETS[key];
+    // ▶ 이어서 재개 — opts.resume 이거나, 진행 중이 아니고 저장된 중지 지점이 바로 이 서울·경기·인천 버튼일 때
+    //  표(auto25Map)·공시가 캐시·숨김 목록(auto25Hidden)을 그대로 두고 nextIdx 구부터 이어서 조회한다
+    const wantResume = !!(opts && opts.resume) || (!opts && !auto25Running && auto25ResumeMatches('metro', key));
+    const canResume = wantResume && auto25ResumeMatches('metro', key);
+    const startIdx = canResume ? auto25Resume.nextIdx : 0;
     const mySession = ++auto25Session;
     auto25Region = key;
     auto25Program = 'metro';
     auto25Mode = true;
     auto25Running = true;
     auto25Stop = false;
-    auto25Map.clear();
-    auto25Hidden.clear();
-    auto25Progress = { idx: 0, name: '', total: region.units.length, done: false, stopped: false, progressLabel: region.progressLabel };
+    if (!canResume) {
+      auto25Map.clear();
+      auto25Hidden.clear();
+    }
+    auto25Resume = null;   // 저장 지점은 여기서 소비한다 — 완주하거나 다른 버튼을 새로 누르면 초기화
+    auto25Progress = canResume
+      ? { idx: startIdx + 1, name: region.units[startIdx] ? region.units[startIdx].name : '', total: region.units.length, done: false, stopped: false, progressLabel: region.progressLabel }
+      : { idx: 0, name: '', total: region.units.length, done: false, stopped: false, progressLabel: region.progressLabel };
     auto25CurRatio = 0;
+    let lastCompleted = startIdx - 1;   // 끝까지 마친 마지막 구 인덱스 — 조기 중지 뒤 이어서 시작할 곳은 lastCompleted + 1
 
     if (gongsiRunning) {
       gongsiStop = true;
@@ -2243,7 +2294,7 @@
 
     const filterBase = buildAuto25Filter();
 
-    for (let i = 0; i < region.units.length; i++) {
+    for (let i = startIdx; i < region.units.length; i++) {
       if (auto25Stop || mySession !== auto25Session) break;
       const gu = region.units[i];
       auto25Progress.idx = i + 1;
@@ -2299,6 +2350,7 @@
       }
       if (auto25Stop || mySession !== auto25Session) break;
       auto25CurRatio = 1;
+      lastCompleted = i;
 
       // 구 이동 간 2~3초
       await sleep(2000 + Math.random() * 1000);
@@ -2310,13 +2362,17 @@
     auto25Stop = false;
     auto25Progress.done = true;
     auto25Progress.stopped = stoppedEarly;
+    // 조기 중지면 ▶ 이어서 재개 지점 저장 · 완주면 초기화 — 그 구를 마치지 못했으면 그 구(i), 마친 뒤 다음 구로 넘어가기 전이면 i + 1
+    auto25Resume = stoppedEarly
+      ? { program: auto25Program, region: auto25Region, nextIdx: Math.min(lastCompleted + 1, region.units.length - 1), total: region.units.length, progressLabel: region.progressLabel }
+      : null;
     rerenderAuto25();
     updateAuto25UI();
   }
 
   // ── 유형3 전국 핵심지 · 유형1 단독·다가구 자동 순회 ──
   // 범위: 지방 핵심 8개 시 해당 48개 구 전용 (CORE_SCOPE_UNITS) · 표시 동은 ⭐ 선호 핵심지 44곳만
-  async function runTypeAuto(kind) {
+  async function runTypeAuto(kind, opts) {
     const isType1 = kind === 'type1';
     if (auto25Running && auto25Program === kind) { auto25Stop = true; updateAuto25UI(); return; }
     if (auto25Running) {
@@ -2327,16 +2383,26 @@
     }
 
     const units = CORE_SCOPE_UNITS;
+    // ▶ 이어서 재개 — opts.resume 이거나, 진행 중이 아니고 저장된 중지 지점이 바로 이 유형 버튼일 때
+    const wantResume = !!(opts && opts.resume) || (!opts && !auto25Running && auto25ResumeMatches(kind, kind));
+    const canResume = wantResume && auto25ResumeMatches(kind, kind);
+    const startIdx = canResume ? auto25Resume.nextIdx : 0;
     const mySession = ++auto25Session;
     auto25Region = kind;
     auto25Program = kind;
     auto25Mode = true;
     auto25Running = true;
     auto25Stop = false;
-    auto25Map.clear();
-    auto25Hidden.clear();
-    auto25Progress = { idx: 0, name: '', total: units.length, done: false, stopped: false, progressLabel: isType1 ? TYPE1_NAME : TYPE3_NAME };
+    if (!canResume) {
+      auto25Map.clear();
+      auto25Hidden.clear();
+    }
+    auto25Resume = null;   // 저장 지점은 여기서 소비한다 — 완주하거나 다른 버튼을 새로 누르면 초기화
+    auto25Progress = canResume
+      ? { idx: startIdx + 1, name: units[startIdx] ? units[startIdx].name : '', total: units.length, done: false, stopped: false, progressLabel: isType1 ? TYPE1_NAME : TYPE3_NAME }
+      : { idx: 0, name: '', total: units.length, done: false, stopped: false, progressLabel: isType1 ? TYPE1_NAME : TYPE3_NAME };
     auto25CurRatio = 0;
+    let lastCompleted = startIdx - 1;   // 끝까지 마친 마지막 구 인덱스 — 조기 중지 뒤 이어서 시작할 곳은 lastCompleted + 1
 
     if (gongsiRunning) {
       gongsiStop = true;
@@ -2357,7 +2423,7 @@
     }
     if (mySession !== auto25Session) return;
 
-    for (let i = 0; i < units.length; i++) {
+    for (let i = startIdx; i < units.length; i++) {
       if (auto25Stop || mySession !== auto25Session) break;
       const gu = units[i];
       const capWon = METRO_SIDO.has(gu.sido) ? PRICE_CAP_METRO_WON : PRICE_CAP_LOCAL_WON;
@@ -2434,7 +2500,9 @@
         }
         if (auto25Stop || mySession !== auto25Session) break;
       }
+      if (auto25Stop || mySession !== auto25Session) break;   // 유형1: 후보 루프 도중 중지돼도 그 구를 완료로 치지 않는다(이어서 그 구부터)
       auto25CurRatio = 1;
+      lastCompleted = i;
 
       // 구 이동 간 2~3초
       await sleep(2000 + Math.random() * 1000);
@@ -2446,6 +2514,10 @@
     auto25Stop = false;
     auto25Progress.done = true;
     auto25Progress.stopped = stoppedEarly;
+    // 조기 중지면 ▶ 이어서 재개 지점 저장 · 완주면 초기화 — 그 구를 마치지 못했으면 그 구(i), 마친 뒤 다음 구로 넘어가기 전이면 i + 1
+    auto25Resume = stoppedEarly
+      ? { program: kind, region: kind, nextIdx: Math.min(lastCompleted + 1, units.length - 1), total: units.length, progressLabel: auto25Progress.progressLabel }
+      : null;
     rerenderAuto25();
     updateAuto25UI();
   }
@@ -2869,6 +2941,7 @@
           <span id="villa-auto25-pct" class="vp-pct"></span>
         </div>
         <div class="vp-actions">
+          <button id="villa-auto25-resume" type="button" class="vp-btn vp-btn-primary" style="display:none" title="" data-villa-tip="">▶ 이어서</button>
           <button id="btn-stop-auto25" type="button" class="vp-btn vp-btn-stop" style="display:none" title="자동 순회를 여기서 멈춥니다">■ 중지</button>
           <button id="btn-gongsi-all" type="button" class="vp-btn vp-btn-primary" title="표의 모든 매물 공시가를 건당 0.4~0.8초 간격으로 차례로 조회합니다 (다시 누르면 중지)">공시가 순차조회</button>
           <button id="btn-minimize-panel" type="button" class="vp-btn vp-btn-secondary" title="창 숨기기">숨김</button>
@@ -2966,6 +3039,8 @@
     if (gongsiAllBtn) gongsiAllBtn.onclick = () => runAllGongsi();
     const stop25Btn = document.getElementById('btn-stop-auto25');
     if (stop25Btn) stop25Btn.onclick = () => { if (auto25Running) { auto25Stop = true; updateAuto25UI(); } };
+    const resume25Btn = document.getElementById('villa-auto25-resume');
+    if (resume25Btn) resume25Btn.onclick = () => resumeAuto25();   // ■ 중지 후 ▶ 이어서 — 멈춘 지점부터 이어서 조회
     document.getElementById('btn-minimize-panel').onclick = () => {
       setMinimized(true);
     };
@@ -3143,7 +3218,7 @@
       '■ 시세·공시가 기준: 동네 토지 평당가 중간값 700만 원 초과 지역만 · 매물 토지 평당가가 동네 기준 대비 -30% 이하 · 공시가·비율은 - (단독·다가구·상가주택은 호별 공시가 미제공) · 실거래추정 = 동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 대지 평수',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환',
-      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 중지하면 헤더와 그 버튼에 ▶ 이어서 (k/N)가 생기고 누르면 멈춘 곳부터 이어서 조회합니다(기존 표 유지) · 다른 버튼을 누르면 처음부터 새로 시작합니다 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
       '▶ 다른 버튼과 차이: 수도권 3개 버튼과 달리 서울·인천·경기 수도권은 안 보고 지방 핵심 8개 시 48개 구만 돌며, 그중 ⭐ 선호 핵심지 44곳 동만 표시합니다. 빌라·연립·도생·재개발·전원주택은 안 보고 단독/다가구·상가주택만, 가격은 비수도권 2억 2,000만 이하, 연식 제한 없음, 토지 평당가 기준입니다. 목록 요약·상세 설명에 빌라·다세대·연립·원룸·호실 같은 위장 단서나 부분매매 단서가 있으면 표에 넣지 않습니다.'
     ].join('\n')
     },
@@ -3167,7 +3242,7 @@
       '■ 시세·공시가 기준: 실거래추정 -30% 이하 (국토부 연립·다세대 실거래 중간값 × 전용면적, 전국 3단 키까지) · 공시가 비율 130% 이하 (공시가 없음 포함) · 저/N층은 반지하 호실을 먼저 봅니다',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환',
-      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 중지하면 헤더와 그 버튼에 ▶ 이어서 (k/N)가 생기고 누르면 멈춘 곳부터 이어서 조회합니다(기존 표 유지) · 다른 버튼을 누르면 처음부터 새로 시작합니다 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
       '▶ 다른 버튼과 차이: 수도권 3개 버튼과 달리 서울·인천·경기 수도권은 안 보고 지방 핵심 8개 시 48개 구만 돌며, 그중 ⭐ 선호 핵심지 44곳 동만 표시합니다. 빌라·연립·도생만 보며 재개발·단독/다가구·전원주택·상가주택은 안 봅니다. 가격은 비수도권 2억 2,000만 이하, 연식 제한 없음, 공시가 130% 이하 기준입니다.'
     ].join('\n')
     }
@@ -3200,7 +3275,7 @@
       '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
-      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 중지하면 헤더와 그 버튼에 ▶ 이어서 (k/N)가 생기고 누르면 멈춘 곳부터 이어서 조회합니다(기존 표 유지) · 다른 버튼을 누르면 처음부터 새로 시작합니다 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
       '▶ 다른 버튼과 차이: 유형1·유형3은 수도권 없이 지방 ⭐ 핵심지 44곳 동만 보지만, 이 버튼은 서울 25개구의 모든 동을 보고 사용승인일 15년 이상·1.1억 이하가 고정이며 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 봅니다.'
     ].join('\n'),
     incheon: [
@@ -3213,7 +3288,7 @@
       '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
-      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 중지하면 헤더와 그 버튼에 ▶ 이어서 (k/N)가 생기고 누르면 멈춘 곳부터 이어서 조회합니다(기존 표 유지) · 다른 버튼을 누르면 처음부터 새로 시작합니다 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
       '▶ 다른 버튼과 차이: 유형1·유형3은 수도권 없이 지방 ⭐ 핵심지 44곳 동만 보지만, 이 버튼은 인천 11개 구·군의 모든 동을 보고 사용승인일 15년 이상·1.1억 이하가 고정이며 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 봅니다.'
     ].join('\n'),
     gyeonggi: [
@@ -3226,7 +3301,7 @@
       '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환',
-      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
+      '■ 사용법: 누르면 순회 시작, 다시 누르면 중지 · 중지하면 헤더와 그 버튼에 ▶ 이어서 (k/N)가 생기고 누르면 멈춘 곳부터 이어서 조회합니다(기존 표 유지) · 다른 버튼을 누르면 처음부터 새로 시작합니다 · 실행 중인 버튼은 빨간 ■ 중지로 바뀝니다 · 행을 누르면 상세 페이지가 새 탭으로 열립니다',
       '▶ 다른 버튼과 차이: 유형1·유형3은 수도권 없이 지방 ⭐ 핵심지 44곳 동만 보지만, 이 버튼은 경기 47개 시·군·구의 모든 동을 보고 사용승인일 15년 이상·1.1억 이하가 고정이며 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택을 모두 봅니다.'
     ].join('\n')
   };
