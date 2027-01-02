@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""rh_estimate.json — ⭐ 핵심지 44곳 중 최근 1년(2026) 0건인 동만 최근 5년(2022~2025) 실거래로 보충.
+"""rh_estimate.json — 최근 1년(2026) 0건인 동만 최근 5년(2022~2025) 실거래로 보충.
 
-배경: 유형3(⭐ 핵심지 44곳 · 다세대·연립·도시형생활주택)에서 최근 1년 연립·다세대 실거래가 0건이라
-      기준값이 없다는 이유로 물건이 통째로 빠지던 문제. 1년 0건인 핵심지 소속 시군구만
-      202201~202512(48개월)을 국토교통부 연립·다세대 매매 실거래가 API로 조회해, 1년 데이터가
-      없는 동만 5년 통계로 채운다(기존 1년 데이터가 있는 동은 덮어쓰지 않는다).
-      5년 보충 동에는 `y5: true` 를 붙인다.
+1) 지방 ⭐ 핵심지 44곳 소속 시군구: 최근 1년 연립·다세대 실거래가 0건인 핵심지 동이 있어
+   기준값이 없다는 이유로 물건이 통째로 빠지던 문제 → 1년 0건인 핵심지 소속 시군구만 조회.
+2) 수도권 49개 시·구(서울 25 · 경기 20 · 인천 4): 최근 1년(2026) 거래가 0건인 법정동이 있는
+   시·구만 조회(2027-01-02 서울급 입지 필터·5년 보충 수평전개). 1년 데이터에 없는 동만 추가한다.
+
+두 경우 모두 202201~202512(48개월)을 국토교통부 연립·다세대 매매 실거래가 API로 조회해,
+1년 데이터가 없는 동만 5년 통계로 채운다(기존 1년 데이터가 있는 동은 덮어쓰지 않는다).
+5년 보충 동에는 `y5: true` 를 붙인다. 수도권은 기존 키 형식 그대로 `구군|동` 2단 키다.
+스크립트는 이미 병합된 파일을 다시 읽어도 같은 결과가 나오도록(멱등) y5 메타를 병합 결과에서
+다시 계산한다.
 
 - 인증키: vault 이름 비밀값 DATA_GO_KR_SERVICE_KEY (환경변수로만 읽는다. 값은 절대 출력·저장하지 않는다)
 - 사용법:
@@ -56,6 +61,30 @@ CORE_GU_DONGS = collections.OrderedDict([
     ("경남|창원시 성산구", ["용호동", "상남동"]),
 ])
 
+# 수도권 49개 시·구(서울 25 · 경기 20 · 인천 4) 중 최근 1년(2026) 연립·다세대 실거래가 0건인
+#  법정동(행정표준코드관리시스템 법정동코드 현존 기준 — 1년 데이터에 없는 동)이 있는 32개 시·구.
+#  · 1년 데이터에 모든 법정동이 있는 17개 시·구는 조회하지 않는다:
+#    서울 광진구·동대문구·중랑구·강북구·도봉구·노원구·은평구·양천구·구로구·금천구·동작구·관악구 /
+#    경기 안양시 동안구·안양시 만안구·부천시 원미구·용인시 수지구 / 인천 미추홀구
+METRO_TARGET_GU = [
+    # 서울 13
+    ("11110", "서울", "종로구"), ("11140", "서울", "중구"), ("11170", "서울", "용산구"),
+    ("11200", "서울", "성동구"), ("11290", "서울", "성북구"), ("11410", "서울", "서대문구"),
+    ("11440", "서울", "마포구"), ("11500", "서울", "강서구"), ("11560", "서울", "영등포구"),
+    ("11650", "서울", "서초구"), ("11680", "서울", "강남구"), ("11710", "서울", "송파구"),
+    ("11740", "서울", "강동구"),
+    # 경기 16
+    ("41290", "경기", "과천시"), ("41135", "경기", "성남시 분당구"), ("41131", "경기", "성남시 수정구"),
+    ("41133", "경기", "성남시 중원구"), ("41210", "경기", "광명시"), ("41450", "경기", "하남시"),
+    ("41310", "경기", "구리시"), ("41430", "경기", "의왕시"), ("41410", "경기", "군포시"),
+    ("41194", "경기", "부천시 소사구"), ("41196", "경기", "부천시 오정구"), ("41281", "경기", "고양시 덕양구"),
+    ("41285", "경기", "고양시 일산동구"), ("41117", "경기", "수원시 영통구"), ("41115", "경기", "수원시 팔달구"),
+    ("41463", "경기", "용인시 기흥구"),
+    # 인천 3
+    ("28237", "인천", "부평구"), ("28200", "인천", "남동구"), ("28185", "인천", "연수구"),
+]
+assert len(METRO_TARGET_GU) == 32 and len(set(g[0] for g in METRO_TARGET_GU)) == 32
+
 SIDO_ALIAS = {"광주": "전남광주"}
 Y5_MONTHS = ["%d%02d" % (y, m) for y in range(2022, 2026) for m in range(1, 13)]
 BASE_MONTHS = ["2026%02d" % m for m in range(1, 13)]
@@ -85,6 +114,11 @@ def dong_present(data, sido, gu, dong, exact_only=False):
     return hits
 
 
+def is_metro_key(k):
+    """수도권 rh 키는 `구군|동` 2단 키(파이프 1개), 지방은 `시도|구군|동` 3단 키."""
+    return k.count("|") == 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache-dir", default="")
@@ -101,7 +135,7 @@ def main():
         base = json.load(f)
     old_data = base["data"]
 
-    # ── 1. 1년 데이터에서 0건인 핵심지 동 확인 ──
+    # ── 1. 1년 데이터에서 0건인 핵심지 동 확인 (지방 ⭐ 핵심지) ──
     missing_before = collections.OrderedDict()
     for pref, dongs in CORE_GU_DONGS.items():
         sido, gu = pref.split("|", 1)
@@ -111,19 +145,20 @@ def main():
     print("[1년 0건 핵심지 동]", {k: v for k, v in missing_before.items()},
           "→", sum(len(v) for v in missing_before.values()), "곳")
 
-    # 대상 시군구 = 1년 0건 핵심지 동이 속한 구 (build_rh_estimate.DISTRICTS 실제 코드로 대조)
+    # 대상 시군구 = 1년 0건 핵심지 동이 속한 구 (build_rh_estimate.DISTRICTS 실제 코드로 대조) + 수도권 32개 시·구
     lookup = {}
     for lawd, gu, sido in B.DISTRICTS:
         lookup[(sido, gu)] = (lawd, gu, sido)
-    target_gu = []
+    local_target_gu = []
     for pref in missing_before.keys():
         sido, gu = pref.split("|", 1)
         hit = lookup.get((json_sido(sido), gu))
         assert hit, "시군구 코드를 찾지 못했습니다: %s" % pref
         lawd, gu_name, sido_rh = hit
-        target_gu.append((lawd, sido_rh, gu_name))
-    assert target_gu, "대상 시군구가 없습니다"
-    print("[조회 대상 시군구]", [(l, s, g) for l, s, g in target_gu])
+        local_target_gu.append((lawd, sido_rh, gu_name))
+    assert local_target_gu, "대상 시군구가 없습니다"
+    target_gu = local_target_gu + METRO_TARGET_GU
+    print("[조회 대상 시군구] 지방", len(local_target_gu), "개 · 수도권", len(METRO_TARGET_GU), "개")
 
     key = ""
     if not args.assemble_only:
@@ -286,28 +321,61 @@ def main():
     by_sido = collections.OrderedDict()
     for s, st in base.get("bySido", {}).items():
         by_sido[s] = collections.OrderedDict(st)
+    metro_sido_of = {}
+    for _lawd, sido_rh, gu_name in METRO_TARGET_GU:
+        metro_sido_of[gu_name] = sido_rh
     for k, n, _med in added:
-        sido = k.split("|", 1)[0]
+        if is_metro_key(k):
+            sido = metro_sido_of.get(k.split("|", 1)[0], k.split("|", 1)[0])
+        else:
+            sido = k.split("|", 1)[0]
         if sido not in by_sido:
             by_sido[sido] = {"sgg": 0, "dong": 0, "trades": 0}
         by_sido[sido]["dong"] = int(by_sido[sido].get("dong", 0)) + 1
         by_sido[sido]["trades"] = int(by_sido[sido].get("trades", 0)) + n
     out["bySido"] = by_sido
+
+    # y5 메타는 병합 결과에서 다시 계산한다(재실행 멱등) — 지방 핵심지(local) + 수도권(metro)
+    y5_keys = [k for k, v in data_sorted.items() if v.get("y5")]
+    metro_y5 = [k for k in y5_keys if is_metro_key(k)]
+    local_y5 = [k for k in y5_keys if not is_metro_key(k)]
+    metro_units = collections.OrderedDict()
+    for k in sorted(metro_y5):
+        gu_name = k.split("|", 1)[0]
+        gu_key = "%s|%s" % (metro_sido_of.get(gu_name, ""), gu_name)
+        u = metro_units.setdefault(gu_key, {"dongs": 0, "trades": 0})
+        u["dongs"] += 1
+        u["trades"] += int(data_sorted[k]["all"]["n"])
+    metro_trades = sum(u["trades"] for u in metro_units.values())
+    local_trades = sum(int(data_sorted[k]["all"]["n"]) for k in local_y5)
+    # 지방 핵심지(local) 목록·살아난/0건 동은 이미 병합된 파일의 y5 메타를 이어받는다(재실행 시에도 유지)
+    old_y5 = base.get("y5") or {}
+    local_gu_meta = old_y5.get("gu") or ["%s|%s" % (p.split("|", 1)[0], p.split("|", 1)[1]) for p in missing_before.keys()]
+    revived_meta = old_y5.get("revivedCoreDongs") if old_y5.get("revivedCoreDongs") is not None else revived
+    still_zero_meta = old_y5.get("stillZeroCoreDongs") if old_y5.get("stillZeroCoreDongs") is not None else still_zero
     out["y5"] = collections.OrderedDict([
         ("months", Y5_MONTHS),
         ("baseMonths", BASE_MONTHS),
         ("window", "2022.01~2026.12"),
-        ("rule", "최근 1년(2026) 연립·다세대 실거래 0건인 ⭐ 핵심지 소속 시군구의 0건 동만 2022~2025 실거래로 5년 보충 (기존 1년 데이터가 있는 동은 보존) · 보충 동은 y5:true"),
-        ("gu", ["%s|%s" % (p.split("|", 1)[0], p.split("|", 1)[1]) for p in missing_before.keys()]),
-        ("dongs", len(added)),
-        ("trades", added_trades),
-        ("revivedCoreDongs", revived),
-        ("stillZeroCoreDongs", still_zero),
+        ("rule", "최근 1년(2026) 연립·다세대 실거래 0건인 동만 2022~2025 실거래로 5년 보충 (기존 1년 데이터가 있는 동은 보존) · 보충 동은 y5:true · "
+                 "대상 = 지방 ⭐ 핵심지 44곳 소속 8개 구의 1년 0건 동 + 수도권(서울 13·경기 16·인천 3 = 32개 시·구)의 1년 0건 법정동"),
+        ("gu", local_gu_meta),
+        ("dongs", len(y5_keys)),
+        ("trades", local_trades + metro_trades),
+        ("localDongs", len(local_y5)),
+        ("localTrades", local_trades),
+        ("metroGu", ["%s|%s" % (s, g) for _l, s, g in METRO_TARGET_GU]),
+        ("metroDongs", len(metro_y5)),
+        ("metroTrades", metro_trades),
+        ("metroUnits", metro_units),
+        ("revivedCoreDongs", revived_meta),
+        ("stillZeroCoreDongs", still_zero_meta),
     ])
     out["data"] = data_sorted
 
     size = len(json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    print(f"파일 예상 크기 {size:,} bytes · dongCount {out['dongCount']} · totalTrades {out['totalTrades']}")
+    print(f"파일 예상 크기 {size:,} bytes · dongCount {out['dongCount']} · totalTrades {out['totalTrades']} · "
+          f"y5 지방 {len(local_y5)}곳(이미 병합) + 수도권 {len(metro_y5)}곳")
 
     if args.dry_run:
         print("[dry-run] 파일을 쓰지 않았습니다.")

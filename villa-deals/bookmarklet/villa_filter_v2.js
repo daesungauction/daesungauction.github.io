@@ -18,7 +18,7 @@
   let isMinimized = false;
   let pickedInfo = '';
 
-  // ── 지역 자동 순회 상태 (서울 25개구 · 인천 11개 · 경기 47개) ─────────
+  // ── 지역 자동 순회 상태 (서울 25개구 · 경기 20개 시·구 · 인천 4개 구) ─────────
   // 코드는 fin.land.naver.com `front-api/v1/legalDivision/subInfoList`(legalDivisionLevelType=GUN) 실측값
   const SEOUL_GU = [
     { name: '종로구', code: '1111000000' }, { name: '중구', code: '1114000000' },
@@ -35,39 +35,21 @@
     { name: '강남구', code: '1168000000' }, { name: '송파구', code: '1171000000' },
     { name: '강동구', code: '1174000000' }
   ];
+  // 수도권 서울급 입지 필터(2027-01-02 사용자 확정): 인천 4개 구 · 경기 20개 시·구만 순회한다(서울 25개구는 전체 유지)
   const INCHEON_GU = [
-    { name: '강화군', code: '2871000000' }, { name: '검단구', code: '2829000000' },
-    { name: '계양구', code: '2824500000' }, { name: '남동구', code: '2820000000' },
-    { name: '미추홀구', code: '2817700000' }, { name: '부평구', code: '2823700000' },
-    { name: '서해구', code: '2827500000' }, { name: '연수구', code: '2818500000' },
-    { name: '영종구', code: '2815500000' }, { name: '옹진군', code: '2872000000' },
-    { name: '제물포구', code: '2812500000' }
+    { name: '부평구', code: '2823700000' }, { name: '남동구', code: '2820000000' },
+    { name: '연수구', code: '2818500000' }, { name: '미추홀구', code: '2817700000' }
   ];
   const GYEONGGI_GU = [
-    { name: '가평군', code: '4182000000' }, { name: '고양시 덕양구', code: '4128100000' },
-    { name: '고양시 일산동구', code: '4128500000' }, { name: '고양시 일산서구', code: '4128700000' },
-    { name: '과천시', code: '4129000000' }, { name: '광명시', code: '4121000000' },
-    { name: '광주시', code: '4161000000' }, { name: '구리시', code: '4131000000' },
-    { name: '군포시', code: '4141000000' }, { name: '김포시', code: '4157000000' },
-    { name: '남양주시', code: '4136000000' }, { name: '동두천시', code: '4125000000' },
-    { name: '부천시 소사구', code: '4119400000' }, { name: '부천시 오정구', code: '4119600000' },
-    { name: '부천시 원미구', code: '4119200000' }, { name: '성남시 분당구', code: '4113500000' },
-    { name: '성남시 수정구', code: '4113100000' }, { name: '성남시 중원구', code: '4113300000' },
-    { name: '수원시 권선구', code: '4111300000' }, { name: '수원시 영통구', code: '4111700000' },
-    { name: '수원시 장안구', code: '4111100000' }, { name: '수원시 팔달구', code: '4111500000' },
-    { name: '시흥시', code: '4139000000' }, { name: '안산시 단원구', code: '4127300000' },
-    { name: '안산시 상록구', code: '4127100000' }, { name: '안성시', code: '4155000000' },
+    { name: '과천시', code: '4129000000' },
+    { name: '성남시 분당구', code: '4113500000' }, { name: '성남시 수정구', code: '4113100000' }, { name: '성남시 중원구', code: '4113300000' },
+    { name: '광명시', code: '4121000000' }, { name: '하남시', code: '4145000000' }, { name: '구리시', code: '4131000000' },
     { name: '안양시 동안구', code: '4117300000' }, { name: '안양시 만안구', code: '4117100000' },
-    { name: '양주시', code: '4163000000' }, { name: '양평군', code: '4183000000' },
-    { name: '여주시', code: '4167000000' }, { name: '연천군', code: '4180000000' },
-    { name: '오산시', code: '4137000000' }, { name: '용인시 기흥구', code: '4146300000' },
-    { name: '용인시 수지구', code: '4146500000' }, { name: '용인시 처인구', code: '4146100000' },
-    { name: '의왕시', code: '4143000000' }, { name: '의정부시', code: '4115000000' },
-    { name: '이천시', code: '4150000000' }, { name: '파주시', code: '4148000000' },
-    { name: '평택시', code: '4122000000' }, { name: '포천시', code: '4165000000' },
-    { name: '하남시', code: '4145000000' }, { name: '화성시 동탄구', code: '4159700000' },
-    { name: '화성시 만세구', code: '4159100000' }, { name: '화성시 병점구', code: '4159500000' },
-    { name: '화성시 효행구', code: '4159300000' }
+    { name: '의왕시', code: '4143000000' }, { name: '군포시', code: '4141000000' },
+    { name: '부천시 원미구', code: '4119200000' }, { name: '부천시 소사구', code: '4119400000' }, { name: '부천시 오정구', code: '4119600000' },
+    { name: '고양시 덕양구', code: '4128100000' }, { name: '고양시 일산동구', code: '4128500000' },
+    { name: '수원시 영통구', code: '4111700000' }, { name: '수원시 팔달구', code: '4111500000' },
+    { name: '용인시 수지구', code: '4146500000' }, { name: '용인시 기흥구', code: '4146300000' }
   ];
 
   // ── 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 구 ──
@@ -150,7 +132,7 @@
   const TYPE1_NAME = '유형1 · 단독·다가구·상가주택';
   const TYPE3_TYPES = ['A05', 'A06', 'A07', 'C02'];   // 빌라 그룹: 연립 A05·다세대 A06·도시형생활주택(도생) A07·빌라 C02 (네이버 지도 '빌라' 필터 실측)
   const TYPE1_TYPES = ['C03', 'D05'];                 // 단독/다가구 C03·상가주택 D05 (네이버 지도 필터 실측)
-  // 수도권 3개 버튼(서울 25개구·경기 47개·인천 11개) 고정 조건 — fin.land.naver.com 필터 UI 실측 코드
+  // 수도권 3개 버튼(서울 25개구·경기 20개 시·구·인천 4개 구) 고정 조건 — fin.land.naver.com 필터 UI 실측 코드
   //  빌라(연립·다세대·도생·빌라) A05·A06·A07·C02 / 재개발 F01 / 단독/다가구 C03 / 전원주택 C04 / 상가주택 D05
   const METRO_FIXED_TYPES = ['A05', 'A06', 'A07', 'C02', 'F01', 'C03', 'C04', 'D05'];
   const METRO_LAND_TYPES = ['C03', 'C04', 'D05', 'F01'];   // 토지 평당가 기준으로 보는 유형(단독/다가구·전원주택·상가주택·재개발)
@@ -162,6 +144,7 @@
   const TYPE1_MIN_DISCOUNT = -30;                     // 토지 평당가 중간값 대비 -30% 이하
   const TYPE1_MIN_PYEONG = 10;                        // 대지면적(없으면 전용·연면적) 10평 이상
   // 유형1 위장·부분 매매 필터(2027-01-02 유형1 40건 상세 실물 대조 실측)
+  //  · 수도권 3개 버튼의 단독/다가구·전원주택·상가주택(C03·C04·D05) 행도 같은 위장·부분매매 필터를 통과한다
   //  · 목록 요약(articleName + articleFeatureDescription)에 빌라·다세대·연립·호실·원룸 등 비-단독/다가구 단서
   //  · 부분 매매 단서: 건물만·건물부분·부분매매·부속토지·지분·층만·세대만·호실매매
   //  · 상세 중개사 설명(ArticleRealtorDescription)의 같은 단서(빌라·아파트는 중개사 홍보문 오탐이 있어 요약에서만 봄)
@@ -169,16 +152,19 @@
   const TYPE1_FAKE_SUMMARY_RE = /(다세대|연립\s*주택|연립|빌라|도시형\s*생활|도생|구분\s*등기|오피스텔|호실|전유|원룸|투룸|쓰리룸|고시원)/;
   const TYPE1_PARTIAL_RE = /(건물\s*만|건물\s*부분|부분\s*만?\s*매매|부속\s*토지|토지\s*지분|지분\s*매매|층\s*만|세대\s*만|호실\s*매매)/;
   const TYPE1_FAKE_DETAIL_RE = /(다세대|연립\s*주택|도시형\s*생활|도생|구분\s*등기|오피스텔|호실|전유|원룸|투룸|쓰리룸|고시원)/;
-  const TYPE1_CUE_TYPES = ['C03', 'D05'];              // 위장·부분매매 필터를 적용하는 유형(단독/다가구·상가주택)
+  const TYPE1_CUE_TYPES = ['C03', 'C04', 'D05'];       // 위장·부분매매 필터를 적용하는 유형(단독/다가구·전원주택·상가주택)
   const METRO_SIDO = new Set(['서울', '인천', '경기']);
+  // 서울급 입지 컷(2027-01-02 사용자 확정) — 경기·인천은 sh_estimate.json의 동네 토지 평당가(all.med · 1년 또는 5년 보충)가
+  //  이 값(만 원/평) 이상인 동만 남긴다. 서울 최저 토지 평당가(도봉구 방학동 1,132만/평) 기준 · 빌라류·단독/다가구·전원주택·상가주택·재개발 모두.
+  const METRO_SEOUL_GRADE_MIN = 1132;
 
   const AUTO25_MAX_RATIO = 130;            // 자동 순회 모드에서 이 비율(%) 초과 매물은 표에서 자동 제외
   const AUTO25_MIN_RH_DISCOUNT = -30;      // 자동 순회 모드: 실거래추정가 대비 이 값(%) 이하로 싼 매물만 표시 (매매가 ≤ 추정가 × 0.70)
   const AUTO25_MIN_PYEONG = 10;            // 자동 순회 모드: 전용면적이 이 평수 이상인 매물만 표시 (약 33.06㎡)
   const REGION_SETS = {
     seoul:    { key: 'seoul',    label: '서울', sido: '서울', btnId: 'custom-villa-collector-25',       btnText: '서울 25개구 자동', progressLabel: '서울 25개구', units: SEOUL_GU },
-    incheon:  { key: 'incheon',  label: '인천', sido: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 11개 자동',   progressLabel: '인천 11개',   units: INCHEON_GU },
-    gyeonggi: { key: 'gyeonggi', label: '경기', sido: '경기', btnId: 'custom-villa-collector-gyeonggi', btnText: '경기 47개 자동',   progressLabel: '경기 47개',   units: GYEONGGI_GU }
+    incheon:  { key: 'incheon',  label: '인천', sido: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 4개 자동',    progressLabel: '인천 4개',    units: INCHEON_GU },
+    gyeonggi: { key: 'gyeonggi', label: '경기', sido: '경기', btnId: 'custom-villa-collector-gyeonggi', btnText: '경기 20개 자동',   progressLabel: '경기 20개',   units: GYEONGGI_GU }
   };
   const REGION_KEYS = ['seoul', 'incheon', 'gyeonggi'];
   const auto25Map = new Map();             // articleNo → row (지역 누적, 중복 제거)
@@ -772,7 +758,8 @@
   // 실거래 추정 기준 버킷: 동네 × 면적대 × 연식대(표본 n≥3) → 면적대 → 동네 전체 순.
   //  · 5년 보충(y5:true) 동은 반환값에 y5:true · win:'5y' 를 붙여 툴팁에 '5년 실거래 기준' 을 적는다.
   //  · 지방 ⭐ 핵심지 동이 1년·5년 모두 기준값이 없으면(0건 · 표본 3건 미만) 같은 시군구 동 중간값(rhGuBench · fallback:'gu')으로 폴백한다.
-  //  · 수도권 · 비핵심 동은 기존과 동일(폴백 없음).
+  //  · 수도권 3개 버튼(서울·경기·인천) 동도 1년·5년 모두 기준값이 없으면 같은 시군구 동 중간값(rhGuBench · fallback:'gu')으로 폴백한다.
+  //  · 지방 비핵심 동은 기존과 동일(폴백 없음).
   function rhEstimateFor(r) {
     if (!rhData || !rhData.data) return null;
     const dong = r.dongShort || r.dong || '';
@@ -791,8 +778,9 @@
     }
     const rec = rhData.data[key];
     const localCore = !!sido && !METRO_SIDO.has(sido) && isCoreDong(dong);
+    const metroRow = !!sido && METRO_SIDO.has(sido);   // 수도권 3개 버튼: 5년도 0건(또는 표본 3건 미만)인 동도 구 중간값 폴백
     if (!rec) {
-      if (localCore) {
+      if (localCore || metroRow) {
         const gb = rhGuBench(r, gu);
         if (gb) return { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu' };
       }
@@ -808,7 +796,7 @@
       const b = rec[t.key];
       if (b && b.n >= 3 && b.med > 0) return Object.assign({ bucket: b, dong, gu }, t, rec.y5 ? { y5: true, win: '5y' } : {});
     }
-    if (localCore) {
+    if (localCore || metroRow) {
       const gb = rhGuBench(r, gu);
       if (gb) return { bucket: gb, dong, gu, kind: 'gu', band: '', age: '', fallback: 'gu' };
     }
@@ -913,8 +901,15 @@
   //  단 ⭐ 선호 핵심지 44곳(CORE_DONGS · isCoreDong)은 700만 원 문턱을 해제한다 — 동네 기준 대비 -30% 이하이면 통과.
   //  ⭐ 핵심지 동은 최근 1년 실거래가 0건이어도 건너뛰지 않는다 — 1년 0건 동은 sh_estimate.json 의 5년 보충(y5:true)을 보고,
   //  그래도 5년 0건이면 같은 시군구 동 중간값(type1GuBench) 폴백으로 실거래추정을 채워 무조건 표시한다.
+  //  수도권 3개 버튼(서울·경기·인천): 경기·인천은 서울급 입지 컷(metroSeoulGradePass · 토지 평당가 ≥ 1,132만 원/평)이 따로 자르고,
+  //  서울은 기존처럼 700만 문턱(1년·5년 실거래 표본이 있는 동) · 표본이 0건이면 구 중간값 폴백으로 넘긴다.
   function type1LandMedPass(r, rec) {
     if (isCoreDong(r.dongShort || r.dong)) return true;   // ⭐ 핵심지 44곳: 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
+    const sido = rhSidoNorm((r && r.sido) || '');
+    if (METRO_SIDO.has(sido)) {
+      if (sido === '서울' && rec && rec.all && Number(rec.all.med) > 0) return Number(rec.all.med) > TYPE1_MIN_LAND_MED;
+      return true;   // 경기·인천(서울급 컷 별도) · 서울 표본 0건(구 중간값 폴백)
+    }
     if (!rec || !rec.all || !(Number(rec.all.med) > 0)) return false;
     return Number(rec.all.med) > TYPE1_MIN_LAND_MED;
   }
@@ -958,9 +953,9 @@
   }
 
   // 동네 토지 평당가 기준: 단독/다가구 버킷 표본 3건 이상 우선 → 없으면 all.med
-  //  · 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다(⭐ 선호 핵심지 44곳은 type1LandMedPass 에서 문턱 해제).
+  //  · 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다(⭐ 선호 핵심지 44곳·수도권은 type1LandMedPass 에서 문턱 해제/별도 컷).
   //  · 5년 보충(y5:true) 동은 bench.y5 = true 로 표시해 툴팁에 '5년 실거래 기준' 을 적는다.
-  //  · ⭐ 핵심지 동에 1년·5년 기준값이 없으면 같은 시군구 동 중간값(type1GuBench · fallback:'gu')으로 폴백한다.
+  //  · ⭐ 핵심지 동·수도권 3개 버튼 동에 1년·5년 기준값이 없으면 같은 시군구 동 중간값(type1GuBench · fallback:'gu')으로 폴백한다.
   function type1BenchForRow(r) {
     const rec = shRecForRow(r);
     if (!type1LandMedPass(r, rec)) return null;
@@ -978,7 +973,7 @@
       }
       return Object.assign({ med: recMed, bucket: 'all', n: Number(rec.all.n || 0), allMed: recMed, allN: Number(rec.all.n || 0) }, extra);
     }
-    if (core) return type1GuBench(r);   // 5년도 0건인 ⭐ 핵심지 동 → 같은 시군구 동 중간값 폴백(없으면 null → 실거래추정 '-')
+    if (core || METRO_SIDO.has(rhSidoNorm((r && r.sido) || ''))) return type1GuBench(r);   // 5년도 0건인 ⭐ 핵심지·수도권 동 → 같은 시군구 동 중간값 폴백(없으면 null → 실거래추정 '-')
     return null;
   }
 
@@ -989,7 +984,7 @@
     r.type1Pass = false;
     if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false;
     if (!shData || !shData.data) return false;
-    const core = isCoreDong(r.dongShort || r.dong);
+    const core = isCoreDong(r.dongShort || r.dong) || METRO_SIDO.has(rhSidoNorm((r && r.sido) || ''));
     const rec = shRecForRow(r);
     if (!type1LandMedPass(r, rec)) return false;   // ⭐ 선호 핵심지 44곳은 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
     if (!(Number(r.landAreaSqm) > 0) || !(Number(r.pyeong) >= TYPE1_MIN_PYEONG)) return false;
@@ -998,7 +993,7 @@
     const bench = type1BenchForRow(r);
     const listingPp = r.priceManwon / r.pyeong;
     if (!bench) {
-      // ⭐ 핵심지 동인데 구 중간값조차 없음 → 실거래추정 '-' 로 두고 물건은 그대로 표시
+      // ⭐ 핵심지·수도권 동인데 구 중간값조차 없음 → 실거래추정 '-' 로 두고 물건은 그대로 표시
       if (!core) return false;
       r.landBench = null;
       r.landDiff = null;
@@ -1012,7 +1007,7 @@
       if (!(listingPp <= bench.med * 0.70)) return false; // 매물 토지 평당가 ≤ 동네 기준 × 0.70 (-30% 이하)
       if (!(diffRounded <= TYPE1_MIN_DISCOUNT)) return false;
     }
-    // bench.fallback === 'gu': 5년 실거래도 0건인 ⭐ 핵심지 동 — 표본 부족으로 놓치지 않도록 구 중간값 추정으로 무조건 통과(-30% 문턱 없음)
+    // bench.fallback === 'gu': 5년 실거래도 0건인 ⭐ 핵심지·수도권 동 — 표본 부족으로 놓치지 않도록 구 중간값 추정으로 무조건 통과(-30% 문턱 없음)
     r.landBench = bench;
     r.landDiff = diffRounded;
     r.landPerPyeongExact = listingPp;
@@ -1122,17 +1117,35 @@
     return '';
   }
 
-  // 유형1 필터 적용 대상 유형인지(단독/다가구 C03 · 상가주택 D05)
+  // 유형1 위장·부분매매 필터 적용 대상 유형인지(단독/다가구 C03 · 전원주택 C04 · 상가주택 D05)
   function type1CueTarget(r) {
     return !!r && TYPE1_CUE_TYPES.indexOf(String(r.realEstateType || '').toUpperCase()) >= 0;
+  }
+
+  // 서울급 동네 컷(경기·인천 전용 · 2027-01-02 사용자 확정) — sh_estimate.json의 해당 동 토지 평당가(all.med · 1년 또는 5년 보충 y5)가
+  //  METRO_SEOUL_GRADE_MIN(1,132만 원/평 · 서울 최저 도봉구 방학동) 이상인 동네만 남긴다(빌라류·단독/다가구·전원주택·상가주택·재개발 모두).
+  //  · 5년도 0건인 동은 같은 시군구 동 중간값(type1GuBench · 읍·면·리 뺌)이 1,132 이상이면 통과.
+  //  · 서울·지방 행과 shData 미로드는 그대로 통과(기존 동작 유지).
+  function metroSeoulGradePass(r) {
+    if (!r) return true;
+    const sido = rhSidoNorm((r && r.sido) || '');
+    if (sido !== '경기' && sido !== '인천') return true;
+    if (!shData || !shData.data) return true;   // 통계를 못 받으면 컷 없이 진행
+    const rec = shRecForRow(r);
+    const med = rec && rec.all ? Number(rec.all.med) : 0;
+    if (med > 0) return med >= METRO_SEOUL_GRADE_MIN;
+    const gb = type1GuBench(r);
+    return !!(gb && Number(gb.med) >= METRO_SEOUL_GRADE_MIN);
   }
 
   // 자동 순회 3개 모드(서울·경기·인천) 전용 사전 필터 — 표에 넣고 공시가를 조회하기 전에 여기서 먼저 거른다.
   //  · 읍·면·리 법정동 매물
   //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
   //  · 수도권 3개 버튼 고정 행(r.metroFixed): 사용승인일 15년 이상(2012년 이하 준공)만 — 연식 '-'는 통과 못 함
+  //  · 경기·인천: 서울급 동네 컷(토지 평당가 ≥ 1,132만 원/평 · 5년도 0건이면 구 중간값) 통과한 동만 — 빌라류·단독/다가구·전원주택·상가주택·재개발 모두
   //  · 토지 기준 행(r.type1: 단독/다가구·전원주택·상가주택·재개발)은 동네 토지 평당가 기준(type1PreFilterPass)
   //  · 빌라류는 실거래추정가 대비 AUTO25_MIN_RH_DISCOUNT(-30%) 보다 덜 싼 매물(표시 비율 > -30.0%) 또는 실거래추정가 없음(표본 부족 '-')
+  //  · 5년 보충(y5) 동은 5년 실거래 기준으로 비교하고, 5년도 0건인 수도권 동은 구 중간값 추정치로 표본 부족 시 -30% 문턱 없이 통과
   // rh_estimate.json 이 아직/실패로 없으면 실거래 조건은 건너뛰고 평수 조건만 본다.
   function auto25PreFilterPass(r) {
     if (!r) return false;
@@ -1140,12 +1153,14 @@
     if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;
     if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
     if (r.metroFixed && !rowAge15Pass(r)) return false;   // 사용승인일 15년 이상(2012년 이하 준공)만
+    if (!metroSeoulGradePass(r)) return false;            // 경기·인천: 서울급 동네(토지 평당가 ≥ 1,132만 원/평)만 남긴다
     if (r.type1) return type1PreFilterPass(r);            // 단독/다가구·전원주택·상가주택·재개발: 토지 평당가 기준
     if (!rhData || !rhData.data) return true;
     const localCore = !!r.sido && !METRO_SIDO.has(rhSidoNorm(r.sido)) && isCoreDong(r.dongShort || r.dong);
+    const metroRow = !!r.sido && METRO_SIDO.has(rhSidoNorm(r.sido));
     const e = rhEstimateFor(r);
-    if (e && e.fallback === 'gu') return true;             // ⭐ 핵심지 동 5년 0건 → 구 중간값 추정치: 표본 부족으로 -30% 문턱 없이 통과
-    if (localCore && (!e || e.insufficient)) return true;  // ⭐ 핵심지 동인데 구 중간값조차 없음 → 실거래추정 '-' 로 두고 물건은 그대로 표시
+    if (e && e.fallback === 'gu') return true;             // ⭐ 핵심지·수도권 동 5년 0건 → 구 중간값 추정치: 표본 부족으로 -30% 문턱 없이 통과
+    if ((localCore || metroRow) && (!e || e.insufficient)) return true;  // 구 중간값조차 없음 → 실거래추정 '-' 로 두고 물건은 그대로 표시
     const est = rhEstimateManwonFor(r);
     if (!(est > 0)) return false;
     const d = rhDiffInfo(r.priceManwon, est);
@@ -1158,6 +1173,9 @@
       + (monthsTxt ? ` (${monthsTxt})` : '');
     if (typeof auto25Program !== 'undefined' && auto25Program === 'type3') {
       return base + ' · ⭐ 핵심지 동 1년 0건은 5년 실거래 기준(2022~2026)으로 보충 · 5년도 0건인 ⭐ 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -)';
+    }
+    if (typeof auto25Program !== 'undefined' && auto25Program === 'metro') {
+      return base + ' · 수도권(서울·경기·인천) 1년 0건 동은 5년 실거래 기준(2022~2026)으로 보충 · 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -)';
     }
     return base;
   }
@@ -1192,7 +1210,8 @@
     }
     const e = rhEstimateFor(r);
     if (!e || e.insufficient) {
-      const localCoreNo = !!(r && r.sido && !METRO_SIDO.has(rhSidoNorm(r.sido)) && isCoreDong(r.dongShort || r.dong));
+      const sidoNo = rhSidoNorm((r && r.sido) || '');
+      const localCoreNo = !!(r && r.sido && (METRO_SIDO.has(sidoNo) || (!METRO_SIDO.has(sidoNo) && isCoreDong(r.dongShort || r.dong))));
       const noneTip = localCoreNo ? '동 5년 0건 → 구 중간값도 없어 실거래추정 -' : '실거래 표본 부족';
       return `<span class="rh-none" title="${escHtml(noneTip)}">-</span>`;
     }
@@ -3419,29 +3438,31 @@
       '■ 가격: 매매가 1억 1,000만 원 이하',
       '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
-      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 - · 1년 실거래 0건 동은 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · 표본 부족으로 -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -) · 단독/다가구·전원주택·상가주택은 위장·부분매매 필터(유형1과 동일 4단계)를 통과한 매물만',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n'),
     incheon: [
-      '인천 11개 자동 — 인천 11개 구·군을 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
-      '■ 지역: 인천 11개 구·군 (11개) — 강화군 · 검단구 · 계양구 · 남동구 · 미추홀구 · 부평구 · 서해구 · 연수구 · 영종구 · 옹진군 · 제물포구',
+      '인천 4개 자동 — 인천 4개 구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 인천 4개 구 (4개) — 부평구 · 남동구 · 연수구 · 미추홀구',
+      '■ 서울급 입지 컷: 경기·인천은 동네 토지 평당가(sh_estimate.json all.med · 1년 또는 5년 보충) 1,132만 원/평 이상(서울 최저 도봉구 방학동 기준)인 동네만 남깁니다 — 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · 5년도 0건인 동은 같은 시군구 동 중간값이 1,132 이상이면 통과',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
       '■ 가격: 매매가 1억 1,000만 원 이하',
       '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
-      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(서울급 컷 1,132만 원/평 이상 · -30% 이하)로 보고 공시가·비율은 - · 1년 실거래 0건 동은 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · 표본 부족으로 -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -) · 단독/다가구·전원주택·상가주택은 위장·부분매매 필터(유형1과 동일 4단계)를 통과한 매물만',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n'),
     gyeonggi: [
-      '경기 47개 자동 — 경기 47개 시·군·구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
-      '■ 지역: 경기 47개 시·군·구 (47개) — 가평군 · 고양시 덕양구 · 고양시 일산동구 · 고양시 일산서구 · 과천시 · 광명시 · 광주시 · 구리시 · 군포시 · 김포시 · 남양주시 · 동두천시 · 부천시 소사구 · 부천시 오정구 · 부천시 원미구 · 성남시 분당구 · 성남시 수정구 · 성남시 중원구 · 수원시 권선구 · 수원시 영통구 · 수원시 장안구 · 수원시 팔달구 · 시흥시 · 안산시 단원구 · 안산시 상록구 · 안성시 · 안양시 동안구 · 안양시 만안구 · 양주시 · 양평군 · 여주시 · 연천군 · 오산시 · 용인시 기흥구 · 용인시 수지구 · 용인시 처인구 · 의왕시 · 의정부시 · 이천시 · 파주시 · 평택시 · 포천시 · 하남시 · 화성시 동탄구 · 화성시 만세구 · 화성시 병점구 · 화성시 효행구',
+      '경기 20개 자동 — 경기 20개 시·구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 경기 20개 시·구 (20개) — 과천시 · 성남시 분당구 · 성남시 수정구 · 성남시 중원구 · 광명시 · 하남시 · 구리시 · 안양시 동안구 · 안양시 만안구 · 의왕시 · 군포시 · 부천시 원미구 · 부천시 소사구 · 부천시 오정구 · 고양시 덕양구 · 고양시 일산동구 · 수원시 영통구 · 수원시 팔달구 · 용인시 수지구 · 용인시 기흥구',
+      '■ 서울급 입지 컷: 경기·인천은 동네 토지 평당가(sh_estimate.json all.med · 1년 또는 5년 보충) 1,132만 원/평 이상(서울 최저 도봉구 방학동 기준)인 동네만 남깁니다 — 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · 5년도 0건인 동은 같은 시군구 동 중간값이 1,132 이상이면 통과',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
       '■ 가격: 매매가 1억 1,000만 원 이하',
       '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
       '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌 · 저/N층은 반지하 호실을 먼저 봅니다',
-      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(700만 원 초과 지역 · -30% 이하)로 보고 공시가·비율은 -',
+      '■ 시세·공시가 기준: 전용 10평 이상 · 실거래추정가 대비 -30% 이하 · 공시가 비율 130% 이하 (공시가 없음 포함) — 빌라·연립·도생은 연립·다세대 실거래 중간값과 호별 공시가로, 단독/다가구·전원주택·상가주택·재개발은 동네 토지 평당가(서울급 컷 1,132만 원/평 이상 · -30% 이하)로 보고 공시가·비율은 - · 1년 실거래 0건 동은 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌 · 표본 부족으로 -30% 문턱 없이 표시 · 구 중간값도 없으면 실거래추정 -) · 단독/다가구·전원주택·상가주택은 위장·부분매매 필터(유형1과 동일 4단계)를 통과한 매물만',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n')
