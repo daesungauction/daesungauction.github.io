@@ -405,6 +405,8 @@
   const gongsiCache = new Map();      // articleNo → { status, price, min, max, exact, prefix, hoNames, basis, reason, error }
   const buildingHoCache = new Map();  // complexNumber|buildingNumber → [{ hoName, price, baseDate, exclusiveSpace, supplySpace }]
   const detailDescCache = new Map();  // articleNo → 상세 중개사 설명 텍스트
+  const detailMetaCache = new Map();  // articleNo → { complexNumber, pyeongTypeNumber } (상세 HTML dehydrated state key·communalComplexInfo)
+  const pastDealCache = new Map();    // `${complexNumber}:${pyeongTypeNumber}` → { status, list, totalCount, error } (공시가 없음 빌라 과거 매매 실거래)
   let gongsiRunning = false;
   let gongsiStop = false;
   let gongsiProgress = { done: 0, total: 0 };
@@ -930,7 +932,8 @@
       return `<button type="button" class="gs-btn gs-btn-err" title="${escHtml((g.error || '조회 실패') + ' · 다시 조회')}">재시도</button>`;
     }
     if (g.status === 'none') {
-      return `<span class="gs-none" title="${escHtml(g.reason || '공시가 정보 없음')}">공시가 없음</span>`;
+      // 공시가 없음은 그대로 두고, 같은 건물·전용면적 과거 매매 실거래가 있으면 2번째 줄에 참고로만 표시 (공시가 아님)
+      return `<span class="gs-none" title="${escHtml(g.reason || '공시가 정보 없음')}">공시가 없음</span>${pastDealCellHtml(r, g)}`;
     }
     const amount = `${g.prefix || ''}${formatGongsiManwon(g.price)}`;
     const ratioNum = ratioValue(r.priceManwon, g.price);
@@ -939,6 +942,193 @@
     const cls = is130 ? 'gs-ratio-130' : ratioClassOf(r.priceManwon, g.price);
     const badge130 = is130 ? `<span class="gs-130-badge" title="${escHtml(GONGSI_130_TIP)}">130↓</span>` : '';
     return `<div class="gs-amount">${escHtml(amount)}</div><div class="gs-ratio ${cls}" title="${escHtml(g.basis || '')}">${ratio}</div>${badge130}`;
+  }
+
+  // ── 공시가 없음 빌라: 같은 건물·같은 전용면적 과거 매매 실거래 참고 표시 (2027-01-02) ──
+  //  · 공시가 실조회 결과가 '없음'(공시가 미제공·0원)이고 빌라류(A05·A06·A07·C02)이면서 complexNumber·pyeongTypeNumber 가 있을 때만
+  //    GET /front-api/v1/complex/villa/realPricePage?complexNumber=..&pyeongTypeNumber=..&size=5&tradeType=A1&page=0 를 호출한다(비로그인 200 · 실측 work_tmp/past_transactions_probe.md)
+  //  · 공시가가 이미 있는 매물은 추가 요청 0회 · complexNumber:pyeongTypeNumber 단위 메모리 캐시(pastDealCache)로 같은 건물·평형 중복 호출 방지
+  //  · 해제(isCanceled) 제외 · dealPrice > 0 · 전용면적 ±2㎡ 이내 · 최신순 → 대표 1건 + 최근 최대 3건 툴팁
+  //  · 표시는 '공시가 · 비율' 칸의 2번째 줄(과거 1.65억 ('22·3층)) — 1번째 줄 '공시가 없음' 유지 · isGongsi130()·applyAuto25Filter() 판정에는 절대 반영하지 않는다(순수 참고용)
+  const PAST_DEAL_AREA_TOL_SQM = 2;            // 전용면적 매칭 허용 오차 (±2㎡)
+  const PAST_DEAL_TOOLTIP_MAX = 3;             // 툴팁에 남기는 최근 실거래 최대 건수
+  const PAST_DEAL_TIP_HEAD = '같은 건물·면적 과거 매매 실거래 참고 (공시가 아님)';
+  const PAST_DEAL_TYPES = ['A05', 'A06', 'A07', 'C02'];   // 빌라류만 (type1·토지 기준 행 제외)
+
+  function pastDealCacheKey(complexNumber, pyeongTypeNumber) {
+    return `${complexNumber}:${pyeongTypeNumber}`;
+  }
+
+  // 과거 실거래 대상 행인가 — 빌라류(A05·A06·A07·C02)만 (토지 기준 type1 행은 제외)
+  function isVillaPastDealRow(r) {
+    if (!r || r.type1) return false;
+    const rt = String(r.realEstateType || '').toUpperCase();
+    return PAST_DEAL_TYPES.indexOf(rt) >= 0;
+  }
+
+  // 매물 전용면적(㎡) — exclusiveSqm 우선, 없으면 sqm(카드 전용면적). 없으면 0 → 면적 필터 없이 전체 중 최신
+  function pastDealAreaSqmOfRow(r) {
+    if (!r) return 0;
+    const ex = Number(r.exclusiveSqm);
+    if (Number.isFinite(ex) && ex > 0) return ex;
+    const sq = Number(r.sqm);
+    return (Number.isFinite(sq) && sq > 0) ? sq : 0;
+  }
+
+  // 과거 매매 실거래 목록 정리 — 해제(isCanceled) 제외 · dealPrice > 0 · 최신순(tradeDate 내림차순 · 같은 날은 sequence 내림차순)
+  function normalizePastRealPriceList(list) {
+    const arr = Array.isArray(list) ? list : [];
+    const out = [];
+    arr.forEach(d => {
+      if (!d || d.isCanceled === true) return;
+      const price = Number(d.dealPrice) || 0;
+      if (!(price > 0)) return;
+      const date = String(d.tradeDate || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}/.test(date)) return;
+      const fl = (d.floor === null || d.floor === undefined || d.floor === '') ? null : Number(d.floor);
+      out.push({
+        tradeDate: date.slice(0, 10),
+        exclusiveSpace: Number(d.exclusiveSpace) || 0,
+        floor: (fl === null || !Number.isFinite(fl)) ? null : fl,
+        dealPrice: price,
+        tradeCategory: d.tradeCategory ? String(d.tradeCategory) : '',
+        sequence: Number(d.sequence) || 0
+      });
+    });
+    out.sort((a, b) => (a.tradeDate < b.tradeDate ? 1 : a.tradeDate > b.tradeDate ? -1 : (b.sequence - a.sequence)));
+    return out;
+  }
+
+  // 전용면적 ±2㎡ 이내 매칭 — 매물 전용면적 정보가 없을 때만(0) 전체 중 최신
+  function pickPastDealsForArea(list, areaSqm) {
+    const arr = Array.isArray(list) ? list : [];
+    const a = Number(areaSqm) || 0;
+    if (!(a > 0)) return arr.slice();
+    return arr.filter(d => Math.abs((Number(d.exclusiveSpace) || 0) - a) <= PAST_DEAL_AREA_TOL_SQM + 1e-9);
+  }
+
+  // 매물에 맞는 과거 실거래 요약 — 대표 1건(최신) + 최근 최대 3건(툴팁) · 없으면 null
+  function matchPastDealForRow(list, row) {
+    const matched = pickPastDealsForArea(list, pastDealAreaSqmOfRow(row));
+    if (!matched.length) return null;
+    return {
+      rep: matched[0],
+      recent: matched.slice(0, PAST_DEAL_TOOLTIP_MAX),
+      matchedCount: matched.length
+    };
+  }
+
+  // 금액(원) → '1.65억' / '1억' / '9,900만'
+  function formatPastDealPrice(dealPriceWon) {
+    const won = Number(dealPriceWon) || 0;
+    if (!(won > 0)) return '-';
+    if (won >= 100000000) {
+      const eok = Math.round(won / 1000000) / 100;
+      return `${eok.toFixed(2).replace(/\.?0+$/, '')}억`;
+    }
+    return `${Math.round(won / 10000).toLocaleString('ko-KR')}만`;
+  }
+
+  // 계약연도 2자리 — '2022-05-03' → "'22"
+  function formatPastDealYear(tradeDate) {
+    const s = String(tradeDate || '');
+    return /^\d{4}/.test(s) ? `'${s.slice(2, 4)}` : '';
+  }
+
+  // 층 표기 — 3 → '3층' · 0 → '지하' · -1 → 'B1층' · 없음 → ''
+  function pastDealFloorText(floor) {
+    if (floor === null || floor === undefined || floor === '') return '';
+    const f = Number(floor);
+    if (!Number.isFinite(f)) return '';
+    if (f > 0) return `${f}층`;
+    if (f < 0) return `B${Math.abs(f)}층`;
+    return '지하';
+  }
+
+  function pastDealTooltipLine(d) {
+    if (!d) return '';
+    const bits = [String(d.tradeDate || ''), `${(Number(d.exclusiveSpace) || 0).toFixed(2)}㎡`];
+    const fl = pastDealFloorText(d.floor);
+    if (fl) bits.push(fl);
+    bits.push(formatPastDealPrice(d.dealPrice));
+    let line = bits.join(' · ');
+    if (d.tradeCategory) line += ` (${d.tradeCategory})`;
+    return line;
+  }
+
+  function pastDealTooltipText(summary) {
+    const recent = (summary && Array.isArray(summary.recent)) ? summary.recent : [];
+    if (!recent.length) return '';
+    return [PAST_DEAL_TIP_HEAD].concat(recent.slice(0, PAST_DEAL_TOOLTIP_MAX).map(pastDealTooltipLine)).join('\n');
+  }
+
+  // '공시가 · 비율' 칸 2번째 줄 — 과거 1.65억 ('22·3층) · 회색 서브 텍스트 · 툴팁에 최근 3건
+  function pastDealCellHtml(r, g) {
+    const summary = g && g.pastDeal;
+    const rep = summary && summary.rep;
+    if (!rep) return '';
+    const year = formatPastDealYear(rep.tradeDate);
+    const fl = pastDealFloorText(rep.floor);
+    const metaBits = [year, fl].filter(Boolean).join('·');
+    const meta = metaBits ? `(${metaBits})` : '';
+    const tip = pastDealTooltipText(summary) || PAST_DEAL_TIP_HEAD;
+    return `<div class="gs-past" title="${escHtml(tip)}"><span class="gs-past-main">과거 ${escHtml(formatPastDealPrice(rep.dealPrice))}</span>${meta ? ` <span class="gs-past-meta">${escHtml(meta)}</span>` : ''}</div>`;
+  }
+
+  // 상세 HTML(dehydrated React Query state)에서 단지·평형 키 추출 — key·communalComplexInfo 의 complexNumber·pyeongTypeNumber
+  //  · 이스케이프된 큰따옴표(\") · 일반 큰따옴표 모두 허용 · key 처럼 complexNumber 바로 뒤에 pyeongTypeNumber 가 오면 그 쌍을 먼저 읽는다
+  function extractComplexKeyFromDetailHtml(html) {
+    const s = String(html == null ? '' : html);
+    const out = { complexNumber: 0, pyeongTypeNumber: 0 };
+    let m = s.match(/\\*"complexNumber\\*"\s*:\s*(\d+)\s*,\s*\\*"pyeongTypeNumber\\*"\s*:\s*(\d+)/);
+    if (m) {
+      out.complexNumber = parseInt(m[1], 10) || 0;
+      out.pyeongTypeNumber = parseInt(m[2], 10) || 0;
+    }
+    if (!out.pyeongTypeNumber) {
+      m = s.match(/\\*"pyeongTypeNumber\\*"\s*:\s*(\d+)/);
+      if (m) out.pyeongTypeNumber = parseInt(m[1], 10) || 0;
+    }
+    if (!out.complexNumber) {
+      m = s.match(/\\*"complexNumber\\*"\s*:\s*(\d+)/);
+      if (m) out.complexNumber = parseInt(m[1], 10) || 0;
+    }
+    return out;
+  }
+
+  function captureDetailMeta(articleNo, html) {
+    if (!articleNo) return;
+    detailMetaCache.set(articleNo, extractComplexKeyFromDetailHtml(html));
+  }
+
+  // complexNumber:pyeongTypeNumber 단위 캐시(pastDealCache) — 같은 건물·평형은 한 번만 요청
+  async function fetchPastDealEntry(complexNumber, pyeongTypeNumber) {
+    const key = pastDealCacheKey(complexNumber, pyeongTypeNumber);
+    if (pastDealCache.has(key)) return pastDealCache.get(key);
+    let entry;
+    try {
+      const j = await fetchJsonApi(`/front-api/v1/complex/villa/realPricePage?complexNumber=${complexNumber}&pyeongTypeNumber=${pyeongTypeNumber}&size=5&tradeType=A1&page=0`);
+      const raw = (j && j.result && Array.isArray(j.result.realPriceList)) ? j.result.realPriceList : [];
+      entry = { status: 'done', list: normalizePastRealPriceList(raw), totalCount: Number(j && j.result && j.result.totalCount) || 0 };
+    } catch (e) {
+      entry = { status: 'error', list: [], error: (e && e.message) ? e.message : '조회 실패' };
+    }
+    pastDealCache.set(key, entry);
+    return entry;
+  }
+
+  // 공시가 '없음' 빌라류 행에만 같은 건물·전용면적 과거 매매 실거래 요약을 result.pastDeal 로 붙인다 (공시가가 있으면 호출 전에 걸러 추가 요청 0회)
+  //  · 순수 참고용 — result.status 는 'none' 그대로라 isGongsi130()·applyAuto25Filter() 판정은 바뀌지 않는다
+  async function attachPastDealForNoneRow(row, result, complexNumber, pyeongTypeNumber) {
+    if (!result || result.status !== 'none') return;
+    if (!isVillaPastDealRow(row) || !complexNumber || !pyeongTypeNumber) return;
+    try {
+      const pastEntry = await fetchPastDealEntry(complexNumber, pyeongTypeNumber);
+      if (pastEntry && pastEntry.status === 'done') {
+        const pastSummary = matchPastDealForRow(pastEntry.list, row);
+        if (pastSummary) result.pastDeal = pastSummary;
+      }
+    } catch (e) { /* 과거 실거래는 참고용 — 실패해도 공시가 없음 표시는 그대로 둔다 */ }
   }
 
   // ── 실거래 추정가 ────────────────────────────────────────
@@ -2568,11 +2758,12 @@
   }
 
   async function loadDetailDescription(articleNo) {
-    if (!articleNo || detailDescCache.has(articleNo)) return;
+    if (!articleNo || (detailDescCache.has(articleNo) && detailMetaCache.has(articleNo))) return;
     try {
       const res = await fetch(apiUrl(`/articles/${articleNo}`), { credentials: 'include' });
       if (!res.ok) return;
       const html = await res.text();
+      captureDetailMeta(articleNo, html);
       const doc = new DOMParser().parseFromString(html, 'text/html');
       let node = doc.querySelector('[data-sentry-component="ArticleRealtorDescription"]');
       if (!node) node = doc.querySelector('span[class*="description"]');
@@ -2618,9 +2809,12 @@
     try {
       // 상세 페이지의 중개사 설명(전체 텍스트)을 먼저 확보 — 반지하 단서 매칭·실1층/공부반지 뱃지에 함께 사용
       await loadDetailDescription(articleNo);
+      const meta = detailMetaCache.get(articleNo) || {};
       const tax = await fetchJsonApi(`/front-api/v1/article/tax?articleNumber=${articleNo}`);
       const info = (tax && tax.result && tax.result.articleInfo) || {};
-      const complexNumber = info.complexNumber;
+      // complexNumber 는 tax 응답 우선, 없으면 상세 HTML dehydrated state(key) 값 — pyeongTypeNumber 는 상세 HTML 에서만 온다
+      const complexNumber = Number(info.complexNumber) || Number(meta.complexNumber) || 0;
+      const pyeongTypeNumber = Number(info.pyeongTypeNumber) || Number(meta.pyeongTypeNumber) || 0;
       const buildingNumber = info.buildingNumber;
       if (!complexNumber || !buildingNumber) {
         result = { status: 'none', reason: '네이버부동산에 이 매물의 단지·호별 공시가 정보가 없습니다(빌라/연립 단독 매물 등)' };
@@ -2631,6 +2825,8 @@
           ? Object.assign({ status: 'done' }, m)
           : { status: 'none', reason: '이 건물의 호별 공시가가 네이버부동산에 등록되어 있지 않습니다' };
       }
+      // 공시가 '없음' 빌라류(A05·A06·A07·C02)만 같은 건물·전용면적 과거 매매 실거래를 참고로 붙인다 (공시가가 있으면 추가 요청 0회)
+      if (result.status === 'none') await attachPastDealForNoneRow(row, result, complexNumber, pyeongTypeNumber);
     } catch (e) {
       result = { status: 'error', error: (e && e.message) ? e.message : '조회 실패' };
     }
@@ -3437,7 +3633,9 @@
   async function fetchArticleDetailHtml(articleNo) {
     const res = await fetch(apiUrl(`/articles/${articleNo}`), { credentials: 'include' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    return res.text();
+    const html = await res.text();
+    captureDetailMeta(articleNo, html);
+    return html;
   }
 
   async function runSeoulGap(opts) {
@@ -3672,6 +3870,9 @@
 #custom-villa-panel .gs-ratio-130 { background:#eff6ff; color:#1d4ed8; border:1px solid #3b82f6; }
 #custom-villa-panel .gs-wait { color:#0284c7; font-size:12px; font-weight:600; }
 #custom-villa-panel .gs-none { color:#8b95a1; font-size:12px; }
+#custom-villa-panel .gs-past { margin-top:2px; font-size:11px; color:#8b95a1; line-height:1.3; white-space:nowrap; }
+#custom-villa-panel .gs-past-main { color:#6b7684; font-weight:700; }
+#custom-villa-panel .gs-past-meta { color:#8b95a1; font-weight:500; }
 #custom-villa-panel .rh-cell { display:inline-block; vertical-align:middle; }
 #custom-villa-panel .rh-amount { color:#111111; font-weight:700; font-size:12px; line-height:1.3; }
 #custom-villa-panel .rh-diff { display:inline-block; margin-top:2px; padding:1px 6px; border-radius:999px; font-size:11.5px; font-weight:700; line-height:1.35; }
@@ -4065,7 +4266,7 @@
                 <th class="c-num">평수</th>
                 <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">평당가 ${ascSort ? '▲' : '▼'}</th>
                 <th class="c-num">가격</th>
-                <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -)">공시가 · 비율</th>
+                <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -) · 공시가 없음 빌라는 같은 건물·면적 과거 매매 실거래를 참고로 표시(공시가 아님)">공시가 · 비율</th>
                 <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편) · 1년 0건 동은 5년 실거래 기준(2022~2026) · 5년도 0건인 ⭐ 핵심지 동은 동 5년 0건 → 구 중간값 추정치' : rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
                 <th class="c-station-h" title="역세권: 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 1km 밖/좌표 없음은 - ｜ 재개발: 전국 재개발·정비구역 공식 폴리곤 3,559구역(서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480, CC BY · data/redev_zones.json · 서울 2026-09-10 · VWorld 2026-12-09) 안이면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 서울은 준공·입주·사용승인 완료 단지 뺌 · 비서울 VWorld는 툴팁에 국토교통부 VWorld · 2026-12-09 기준 (추진단계 정보 없음)) · 폴리곤 밖이면 매물 설명 단서로 '재개발?'(확인 필요) ｜ 대학·핵심 앵커: 1km(1,000m) 이내 가장 가까운 대학(부산대·부경대·경북대·충남대·KAIST·전남대·전북대)·기업·몰·법원 앵커 1곳을 초록 글씨로 이름·거리 표시(예: 경북대 180m — 대학·기업은 출입구(정문·북문·동문·서문·쪽문·후문) 여러 곳 중 가장 가까운 문까지 직선거리이고 툴팁에 어느 문인지 '경북대 북문 기준 직선거리' 로 / 몰·법원은 '핵심 앵커 기준 직선거리' 로 표시) · 역세권·앵커·재개발은 줄바꿈 2~3줄">역세권/재개발</th>
