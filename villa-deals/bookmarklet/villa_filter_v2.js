@@ -18,7 +18,7 @@
   let isMinimized = false;
   let pickedInfo = '';
 
-  // ── 지역 자동 순회 상태 (서울 25개구 · 경기 20개 시·구 · 인천 4개 구) ─────────
+  // ── 지역 자동 순회 상태 (서울 25개구 · 경기 22개 시·구 · 인천 5개 구) ─────────
   // 코드는 fin.land.naver.com `front-api/v1/legalDivision/subInfoList`(legalDivisionLevelType=GUN) 실측값
   const SEOUL_GU = [
     { name: '종로구', code: '1111000000' }, { name: '중구', code: '1114000000' },
@@ -35,10 +35,12 @@
     { name: '강남구', code: '1168000000' }, { name: '송파구', code: '1171000000' },
     { name: '강동구', code: '1174000000' }
   ];
-  // 수도권 서울급 입지 필터(2027-01-02 사용자 확정): 인천 4개 구 · 경기 20개 시·구만 순회한다(서울 25개구는 전체 유지)
+  // 수도권 서울급 입지 필터(2027-01-02 사용자 확정): 인천 5개 구 · 경기 22개 시·구만 순회한다(서울 25개구는 전체 유지)
+  //  · 2027-01-02 추가(실측 fin.land.naver.com subInfoList GUN): 인천 서해구 2827500000 · 경기 수원시 장안구 4111100000 · 화성시 동탄구 4159700000
   const INCHEON_GU = [
     { name: '부평구', code: '2823700000' }, { name: '남동구', code: '2820000000' },
-    { name: '연수구', code: '2818500000' }, { name: '미추홀구', code: '2817700000' }
+    { name: '연수구', code: '2818500000' }, { name: '미추홀구', code: '2817700000' },
+    { name: '서해구', code: '2827500000' }
   ];
   const GYEONGGI_GU = [
     { name: '과천시', code: '4129000000' },
@@ -49,10 +51,11 @@
     { name: '부천시 원미구', code: '4119200000' }, { name: '부천시 소사구', code: '4119400000' }, { name: '부천시 오정구', code: '4119600000' },
     { name: '고양시 덕양구', code: '4128100000' }, { name: '고양시 일산동구', code: '4128500000' },
     { name: '수원시 영통구', code: '4111700000' }, { name: '수원시 팔달구', code: '4111500000' },
-    { name: '용인시 수지구', code: '4146500000' }, { name: '용인시 기흥구', code: '4146300000' }
+    { name: '용인시 수지구', code: '4146500000' }, { name: '용인시 기흥구', code: '4146300000' },
+    { name: '수원시 장안구', code: '4111100000' }, { name: '화성시 동탄구', code: '4159700000' }
   ];
 
-  // ── 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 구 ──
+  // ── 지방 핵심 11개 시(부산·대구·광주·대전·울산·세종·전주·창원 + 청주·천안·아산) 해당 구 ──
   // 코드는 fin.land.naver.com `front-api/v1/legalDivision/subInfoList`(GUN) 실측값 (LAWD 5자리 + 00000)
   // 핵심지(⭐)가 속한 구를 앞쪽에 둬서 먼저 훑는다.
   const BUSAN_GU = [
@@ -97,20 +100,58 @@
     { name: '창원시 진해구', code: '4812900000' }
   ];
 
-  // 공통 선호 핵심지 44곳 (동 이름)
-  const CORE_DONGS = new Set([
-    '다정동', '어진동', '나성동', '새롬동',
-    '도룡동', '둔산동', '전민동', '문지동', '신성동',
-    '죽전동', '감삼동', '삼덕동', '대봉동', '범어동', '만촌동', '연호동', '대흥동',
-    '봉선동',
-    '장동', '만성동',
-    '용호동', '상남동',
-    '옥동', '신정동',
-    '남포동', '좌천동', '수정동', '초량동', '중앙동', '문현동', '온천동', '명륜동', '거제동', '연산동',
-    '부암동', '양정동', '부전동', '범전동', '전포동', '민락동', '대연동', '남천동', '우동', '중동'
-  ]);
+  // ── 신규 3개 시(청주·천안·아산) 해당 구 ──
+  // 코드는 fin.land.naver.com `front-api/v1/legalDivision/subInfoList`(GUN) 실측값 (2027-01-02 · LAWD 5자리 + 00000)
+  const CHEONGJU_GU = [
+    { name: '청주시 흥덕구', code: '4311300000' }, { name: '청주시 서원구', code: '4311200000' }
+  ];
+  const CHEONAN_ASAN_GU = [
+    { name: '천안시 서북구', code: '4413300000' }, { name: '아산시', code: '4420000000' }
+  ];
 
-  // 유형 1·3 전국 핵심지 버튼 공통 순회 범위: 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 48개 구 전용
+  // 공통 선호 핵심지 70곳 — `시도|시군구` → 법정동 배열 (시도|시군구|법정동 쌍 매칭 · 동명이인 0건)
+  //  · 기존 44곳 전부 보존 + 지방 8개 시 16동 + 신규 3개 시(청주·천안·아산) 10동 = 70곳
+  //  · 추가 16동: 대전 유성구 어은·궁동·장대·봉명·관평동 / 부산 금정구 장전·구서동 / 대구 북구 산격·복현·대현동 · 동구 신천동
+  //    광주 서구 광천·치평동 · 북구 임동 / 전북 전주시 덕진구 덕진동1가 / 울산 남구 삼산동
+  //  · 신규 3개 시 10동: 충북 청주시 흥덕구 복대·가경·송절동 · 서원구 산남동 / 충남 천안시 서북구 불당·백석·성성·차암동 · 아산시 배방읍 북수리·장재리
+  //  · 창원 사파동 · 광주 지산동 · 경북 구미는 사용자 확정 제외
+  //  · 동명이인 차단 예: 대구 북구 대현동 O · 서울 서대문구 대현동 X / 울산 남구 삼산동 O · 인천 부평구 삼산동 X / 대구 수성구 대흥동 O · 대전 중구 대흥동 X
+  const CORE_DONGS_BY_GU = {
+    '세종|세종시': ['다정동', '어진동', '나성동', '새롬동'],
+    '대전|유성구': ['도룡동', '전민동', '문지동', '신성동', '어은동', '궁동', '장대동', '봉명동', '관평동'],
+    '대전|서구': ['둔산동'],
+    '대구|달서구': ['죽전동', '감삼동'],
+    '대구|중구': ['삼덕동', '대봉동'],
+    '대구|수성구': ['범어동', '만촌동', '연호동', '대흥동'],
+    '대구|북구': ['산격동', '복현동', '대현동'],
+    '대구|동구': ['신천동'],
+    '광주|남구': ['봉선동'],
+    '광주|서구': ['광천동', '치평동'],
+    '광주|북구': ['임동'],
+    '전북|전주시 덕진구': ['장동', '만성동', '덕진동1가'],
+    '경남|창원시 성산구': ['용호동', '상남동'],
+    '울산|남구': ['옥동', '신정동', '삼산동'],
+    '부산|중구': ['남포동', '중앙동'],
+    '부산|동구': ['좌천동', '수정동', '초량동'],
+    '부산|남구': ['문현동', '대연동'],
+    '부산|동래구': ['온천동', '명륜동'],
+    '부산|연제구': ['거제동', '연산동'],
+    '부산|부산진구': ['부암동', '양정동', '부전동', '범전동', '전포동'],
+    '부산|수영구': ['민락동', '남천동'],
+    '부산|해운대구': ['우동', '중동'],
+    '부산|금정구': ['장전동', '구서동'],
+    '충북|청주시 흥덕구': ['복대동', '가경동', '송절동'],
+    '충북|청주시 서원구': ['산남동'],
+    '충남|천안시 서북구': ['불당동', '백석동', '성성동', '차암동'],
+    '충남|아산시': ['배방읍 북수리', '배방읍 장재리']
+  };
+  // `시도|시군구|법정동` 쌍 Set (70곳) — isCoreDong(name, gu, sido) 이 세 값을 함께 대조한다
+  const CORE_DONGS = new Set(Object.keys(CORE_DONGS_BY_GU).reduce((acc, g) => {
+    CORE_DONGS_BY_GU[g].forEach(d => acc.push(g + '|' + d));
+    return acc;
+  }, []));
+
+  // 유형 1·3 전국 핵심지 버튼 공통 순회 범위: 지방 핵심 11개 시(부산·대구·광주·대전·울산·세종·전주·창원 + 청주·천안·아산) 해당 52개 구
   const CORE_CITY_GROUPS = [
     { sido: '부산', units: BUSAN_GU },
     { sido: '대구', units: DAEGU_GU },
@@ -119,10 +160,12 @@
     { sido: '울산', units: ULSAN_GU },
     { sido: '세종', units: SEJONG_GU },
     { sido: '전북', units: JEONJU_GU },
-    { sido: '경남', units: CHANGWON_GU }
+    { sido: '경남', units: CHANGWON_GU },
+    { sido: '충북', units: CHEONGJU_GU },
+    { sido: '충남', units: CHEONAN_ASAN_GU }
   ];
-  // 유형1·유형3 순회 범위: 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 48개 구 전용 (수도권 없음)
-  //  표시 동은 ⭐ 선호 핵심지 44곳(CORE_DONGS)만 — 나머지 동은 공시가 조회 전에 생략한다
+  // 유형1·유형3 순회 범위: 지방 핵심 11개 시(부산·대구·광주·대전·울산·세종·전주·창원·청주·천안·아산) 해당 52개 구 (수도권 없음)
+  //  표시 동은 ⭐ 선호 핵심지 70곳(CORE_DONGS_BY_GU · 시도|시군구|법정동 쌍)만 — 나머지 동은 공시가 조회 전에 생략한다
   const CORE_SCOPE_UNITS = CORE_CITY_GROUPS.reduce((acc, g) => {
     g.units.forEach(u => acc.push({ name: u.name, code: u.code, sido: g.sido }));
     return acc;
@@ -132,7 +175,7 @@
   const TYPE1_NAME = '유형1 · 단독·다가구·상가주택';
   const TYPE3_TYPES = ['A05', 'A06', 'A07', 'C02'];   // 빌라 그룹: 연립 A05·다세대 A06·도시형생활주택(도생) A07·빌라 C02 (네이버 지도 '빌라' 필터 실측)
   const TYPE1_TYPES = ['C03', 'D05'];                 // 단독/다가구 C03·상가주택 D05 (네이버 지도 필터 실측)
-  // 수도권 3개 버튼(서울 25개구·경기 20개 시·구·인천 4개 구) 고정 조건 — fin.land.naver.com 필터 UI 실측 코드
+  // 수도권 3개 버튼(서울 25개구·경기 22개 시·구·인천 5개 구) 고정 조건 — fin.land.naver.com 필터 UI 실측 코드
   //  빌라(연립·다세대·도생·빌라) A05·A06·A07·C02 / 재개발 F01 / 단독/다가구 C03 / 전원주택 C04 / 상가주택 D05
   const METRO_FIXED_TYPES = ['A05', 'A06', 'A07', 'C02', 'F01', 'C03', 'C04', 'D05'];
   const METRO_LAND_TYPES = ['C03', 'C04', 'D05', 'F01'];   // 토지 평당가 기준으로 보는 유형(단독/다가구·전원주택·상가주택·재개발)
@@ -160,11 +203,11 @@
   //  · 철도·역세권 · 대규모 주거/업무 · 준서울 입지가 확실한 핵심 동만 등재 — 사리현동·산황동·문봉동·설문동·성석동·지영동·중산동 등 외곽·농지·전원 동은 100% 제외
   //  · 실제 data/sh_estimate.json · data/rh_estimate.json 법정동명과 대조(행정동 → 법정동 정리: 범계동→호계동 · 부흥동→비산동·관양동(이미 등재) · 매산동→매산로1·2·3가 · 팔달로→팔달로1·2·3가 · 군포 재궁동/오금동/수리동/광정동→산본동(이미 등재) · 위례→창곡동/학암동 · 광명역→일직동)
   //  · 동명이인 타 구 혼입 방지 — 같은 '갈현동'(과천시 O · 성남시 중원구 X) · '중동'(부천시 원미구 O · 수원시 팔달구/용인시 기흥구 X) · '중앙동'(과천시·성남시 중원구 O · 그 외 X)처럼 시군구 + 동 쌍으로만 통과한다
-  //  · 경기 20개 시·구 131곳 · 인천 4개 구 26곳 = 157곳
+  //  · 경기 22개 시·구 139곳 · 인천 5개 구 27곳 = 166곳 (2027-01-02 추가: 성남시 수정구 시흥·금토동 · 용인시 기흥구 농서동 · 고양시 덕양구 동산동 · 인천 서해구 청라동 · 수원시 장안구 정자동 · 화성시 동탄구 영천·여울·방교동 + 구 3개)
   const GYEONGGI_CORE_DONGS = {
     '과천시': ['중앙동', '별양동', '원문동', '부림동', '문원동', '관문동', '과천동', '갈현동'],
     '성남시 분당구': ['정자동', '서현동', '수내동', '이매동', '야탑동', '판교동', '백현동', '삼평동', '구미동', '금곡동', '분당동'],
-    '성남시 수정구': ['태평동', '신흥동', '수진동', '복정동', '창곡동', '산성동', '단대동'],
+    '성남시 수정구': ['태평동', '신흥동', '수진동', '복정동', '창곡동', '산성동', '단대동', '시흥동', '금토동'],
     '성남시 중원구': ['성남동', '중앙동', '금광동', '은행동', '상대원동', '하대원동', '도촌동'],
     '광명시': ['철산동', '하안동', '광명동', '소하동', '일직동'],
     '하남시': ['신장동', '덕풍동', '망월동', '풍산동', '학암동', '감일동'],
@@ -176,18 +219,21 @@
     '부천시 원미구': ['중동', '상동', '심곡동', '원미동', '약대동', '역곡동', '춘의동', '소사동', '도당동'],
     '부천시 소사구': ['소사본동', '송내동', '심곡본동', '괴안동', '범박동', '옥길동'],
     '부천시 오정구': ['원종동', '고강동', '오정동', '삼정동'],
-    '고양시 덕양구': ['행신동', '화정동', '삼송동', '지축동', '원흥동', '향동동', '덕은동', '성사동', '토당동', '도내동'],
+    '고양시 덕양구': ['행신동', '화정동', '삼송동', '지축동', '원흥동', '향동동', '덕은동', '성사동', '토당동', '도내동', '동산동'],
     '고양시 일산동구': ['정발산동', '마두동', '백석동', '장항동', '식사동', '풍동'],
     '수원시 영통구': ['영통동', '매탄동', '원천동', '이의동', '하동', '망포동', '신동'],
     '수원시 팔달구': ['인계동', '우만동', '매산로1가', '매산로2가', '매산로3가', '화서동', '팔달로1가', '팔달로2가', '팔달로3가', '지동', '고등동'],
     '용인시 수지구': ['풍덕천동', '신봉동', '성복동', '동천동', '죽전동', '상현동'],
-    '용인시 기흥구': ['구갈동', '신갈동', '보정동', '동백동', '영덕동', '서천동', '상갈동']
+    '용인시 기흥구': ['구갈동', '신갈동', '보정동', '동백동', '영덕동', '서천동', '상갈동', '농서동'],
+    '수원시 장안구': ['정자동'],
+    '화성시 동탄구': ['영천동', '여울동', '방교동']
   };
   const INCHEON_CORE_DONGS = {
     '부평구': ['부평동', '산곡동', '청천동', '갈산동', '삼산동', '부개동', '십정동', '일신동'],
     '남동구': ['구월동', '간석동', '만수동', '서창동', '논현동', '고잔동'],
     '연수구': ['송도동', '연수동', '동춘동', '옥련동', '청학동', '선학동'],
-    '미추홀구': ['주안동', '도화동', '용현동', '학익동', '숭의동', '관교동']
+    '미추홀구': ['주안동', '도화동', '용현동', '학익동', '숭의동', '관교동'],
+    '서해구': ['청라동']
   };
   // 경기·인천 서울급 핵심 동 판별 — 시군구 + 법정동 쌍으로 정확히 매칭한다(동명이인 타 구 혼입 방지)
   function isMetroCoreDong(r) {
@@ -211,8 +257,8 @@
   const AUTO25_MIN_PYEONG = 10;            // 자동 순회 모드: 전용면적이 이 평수 이상인 매물만 표시 (약 33.06㎡)
   const REGION_SETS = {
     seoul:    { key: 'seoul',    label: '서울', sido: '서울', btnId: 'custom-villa-collector-25',       btnText: '서울 25개구 자동', progressLabel: '서울 25개구', units: SEOUL_GU },
-    incheon:  { key: 'incheon',  label: '인천', sido: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 4개 자동',    progressLabel: '인천 4개',    units: INCHEON_GU },
-    gyeonggi: { key: 'gyeonggi', label: '경기', sido: '경기', btnId: 'custom-villa-collector-gyeonggi', btnText: '경기 20개 자동',   progressLabel: '경기 20개',   units: GYEONGGI_GU }
+    incheon:  { key: 'incheon',  label: '인천', sido: '인천', btnId: 'custom-villa-collector-incheon',  btnText: '인천 5개 자동',    progressLabel: '인천 5개',    units: INCHEON_GU },
+    gyeonggi: { key: 'gyeonggi', label: '경기', sido: '경기', btnId: 'custom-villa-collector-gyeonggi', btnText: '경기 22개 자동',   progressLabel: '경기 22개',   units: GYEONGGI_GU }
   };
   const REGION_KEYS = ['seoul', 'incheon', 'gyeonggi'];
   const auto25Map = new Map();             // articleNo → row (지역 누적, 중복 제거)
@@ -728,9 +774,24 @@
     return 'O';
   }
 
+  // 네이버 원문 시도 정규화 — '전남광주통합특별시'·'서울특별시'·'충청북도' 같은 원문 표기를 짧은 시도명으로 맞춘다
+  //  · '전남광주통합특별시' → '광주' (sh_estimate·핵심지 CORE_DONGS_BY_GU 는 광주/전남 분리, rh_estimate 는 아래 rhSidoNorm 이 '전남광주'로 합침)
+  function sidoShort(sido) {
+    const s = String(sido == null ? '' : sido).trim();
+    if (!s) return '';
+    const map = {
+      '서울특별시': '서울', '부산광역시': '부산', '대구광역시': '대구', '인천광역시': '인천',
+      '광주광역시': '광주', '대전광역시': '대전', '울산광역시': '울산', '세종특별자치시': '세종',
+      '경기도': '경기', '강원특별자치도': '강원', '강원도': '강원', '충청북도': '충북', '충청남도': '충남',
+      '전북특별자치도': '전북', '전라북도': '전북', '전남광주통합특별시': '광주',
+      '전라남도': '전남', '경상북도': '경북', '경상남도': '경남', '제주특별자치도': '제주'
+    };
+    return map[s] || s;
+  }
+
   // rh_estimate.json 시도 키: 광주·전남은 통합특별시 키 '전남광주' 하나만 있다
   function rhSidoNorm(sido) {
-    const s = String(sido == null ? '' : sido).trim();
+    const s = sidoShort(sido);
     if (!s) return '';
     if (s === '광주' || s === '전남' || s === '전남광주') return '전남광주';
     return s;
@@ -814,8 +875,10 @@
   //  · 지방 비핵심 동은 기존과 동일(폴백 없음).
   function rhEstimateFor(r) {
     if (!rhData || !rhData.data) return null;
-    const dong = r.dongShort || r.dong || '';
+    let dong = r.dongShort || r.dong || '';
     if (!dong || dong === '-') return null;
+    const coreDong = coreDongOfRow(r);
+    if (coreDong && coreDong.indexOf(' ') >= 0 && dong === coreDong.split(' ').pop()) dong = coreDong;   // '북수리' → '배방읍 북수리' (실거래 3단 키)
     const sidoArg = arguments.length > 1 ? arguments[1] : '';
     const sido = rhSidoNorm(sidoArg || r.sido || '');
     let gu, key;
@@ -829,7 +892,7 @@
       key = gu + '|' + dong;
     }
     const rec = rhData.data[key];
-    const localCore = !!sido && !METRO_SIDO.has(sido) && isCoreDong(dong);
+    const localCore = !!sido && !METRO_SIDO.has(sido) && !!coreDong;
     const metroRow = !!sido && METRO_SIDO.has(sido);   // 수도권 3개 버튼: 5년도 0건(또는 표본 3건 미만)인 동도 구 중간값 폴백
     if (!rec) {
       if (localCore || metroRow) {
@@ -901,21 +964,47 @@
     return v.split(' ').some(tok => /(?:읍|면|리)$/.test(tok));
   }
 
-  // 선호 핵심지(⭐) 판별 — 핵심 동 이름 그대로 또는 '남포동4가'·'삼덕동2가' 같은 숫자+가 변형도 같은 권역으로 본다
-  function isCoreDong(name) {
+  // 선호 핵심지(⭐) 판별 — 시도|시군구|법정동 쌍 매칭 (동명이인 타 구·타 시도 0건)
+  //  · 대구 북구 대현동 O · 서울 서대문구 대현동 X / 울산 남구 삼산동 O · 인천 부평구 삼산동 X / 대구 수성구 대흥동 O · 대전 중구 대흥동 X
+  //  · '남포동4가'·'삼덕동2가' 같은 숫자+가 변형도 같은 권역으로 본다
+  //  · 아산시 배방읍 북수리·장재리는 '북수리'·'장재리'만 와도 매칭(읍·면·리 예외)
+  function coreDongListFor(sido, gu) {
+    const s = sidoShort(sido);
+    const g = String(gu == null ? '' : gu).trim();
+    if (!s || !g) return null;
+    return CORE_DONGS_BY_GU[s + '|' + g] || null;
+  }
+  function coreDongMatchIn(list, name) {
     const v = String(name == null ? '' : name).replace(/\s+/g, ' ').trim();
-    if (!v) return false;
-    if (CORE_DONGS.has(v)) return true;
-    for (const d of CORE_DONGS) {
-      if (v.length > d.length && v.startsWith(d) && /^\d+가$/.test(v.slice(d.length))) return true;
+    if (!v || !list) return '';
+    for (const d of list) {
+      if (v === d) return d;
+      if (d.indexOf(' ') >= 0 && v === d.split(' ').pop()) return d;   // '배방읍 북수리' ← '북수리'
+      if (v.length > d.length && v.startsWith(d) && /^\d+가$/.test(v.slice(d.length))) return d;
     }
-    return false;
+    return '';
+  }
+  function isCoreDong(name, gu, sido) {
+    const list = coreDongListFor(sido, gu);
+    if (!list) return false;
+    return !!coreDongMatchIn(list, name);
+  }
+  // 행(r) 기준 ⭐ 핵심지 판별 — (r.sido, r.guName, r.dongShort||r.dong) 쌍으로 대조하고 매칭된 법정동 이름을 돌려준다
+  function coreDongOfRow(r) {
+    if (!r) return '';
+    let name = String(r.dongShort || r.dong || '').replace(/\s+/g, ' ').trim();
+    if (!name || name === '-') return '';
+    const list = coreDongListFor(r.sido, r.guName);
+    if (!list) return '';
+    let hit = coreDongMatchIn(list, name);
+    if (!hit && name.indexOf(' ') >= 0) hit = coreDongMatchIn(list, name.split(' ').pop());
+    return hit || '';
   }
 
-  // 유형1·유형3 표시 동 범위: 지방 핵심 8개 시 48개 구 중 ⭐ 선호 핵심지 44곳(CORE_DONGS) 동만 표시
+  // 유형1·유형3 표시 동 범위: 지방 핵심 11개 시 52개 구 중 ⭐ 선호 핵심지 70곳(CORE_DONGS_BY_GU) 동만 표시
   function typeScopeDongPass(r) {
     if (!r) return false;
-    return isCoreDong(r.dongShort || r.dong);
+    return !!coreDongOfRow(r);
   }
 
   // 유형 모드 정렬용 할인율(%, 음수일수록 싸다)
@@ -930,10 +1019,12 @@
 
   function shKeyForRow(r) {
     if (!r) return '';
-    const sido = String(r.sido || '').trim();
+    const sido = sidoShort(r.sido || '');
     const gu = String(r.guName || '').trim();
-    const dong = String(r.dongShort || r.dong || '').trim();
+    let dong = String(r.dongShort || r.dong || '').trim();
     if (!sido || !gu || !dong || dong === '-') return '';
+    const coreDong = coreDongOfRow(r);
+    if (coreDong && coreDong.indexOf(' ') >= 0 && dong === coreDong.split(' ').pop()) dong = coreDong;   // '북수리' → '배방읍 북수리' (sh 3단 키)
     return sido + '|' + gu + '|' + dong;
   }
 
@@ -955,13 +1046,13 @@
   }
 
   // 유형1 토지 평당가 문턱 — 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다.
-  //  단 ⭐ 선호 핵심지 44곳(CORE_DONGS · isCoreDong)은 700만 원 문턱을 해제한다 — 동네 기준 대비 -30% 이하이면 통과.
+  //  단 ⭐ 선호 핵심지 70곳(CORE_DONGS_BY_GU · coreDongOfRow)은 700만 원 문턱을 해제한다 — 동네 기준 대비 -30% 이하이면 통과.
   //  ⭐ 핵심지 동은 최근 1년 실거래가 0건이어도 건너뛰지 않는다 — 1년 0건 동은 sh_estimate.json 의 5년 보충(y5:true)을 보고,
   //  그래도 5년 0건이면 같은 시군구 동 중간값(type1GuBench) 폴백으로 실거래추정을 채워 무조건 표시한다.
   //  수도권 3개 버튼(서울·경기·인천): 경기·인천은 서울급 핵심 동 화이트리스트(metroSeoulGradePass · isMetroCoreDong)가 따로 자르고,
   //  서울은 기존처럼 700만 문턱(1년·5년 실거래 표본이 있는 동) · 표본이 0건이면 구 중간값 폴백으로 넘긴다.
   function type1LandMedPass(r, rec) {
-    if (isCoreDong(r.dongShort || r.dong)) return true;   // ⭐ 핵심지 44곳: 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
+    if (coreDongOfRow(r)) return true;   // ⭐ 핵심지 70곳(시도|시군구|법정동 쌍): 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
     const sido = rhSidoNorm((r && r.sido) || '');
     if (METRO_SIDO.has(sido)) {
       if (sido === '서울' && rec && rec.all && Number(rec.all.med) > 0) return Number(rec.all.med) > TYPE1_MIN_LAND_MED;
@@ -978,7 +1069,7 @@
   let type1GuBenchCache = null;
   function type1GuBench(r) {
     if (!shData || !shData.data) return null;
-    const sido = String((r && r.sido) || '').trim();
+    const sido = sidoShort((r && r.sido) || '');
     const gu = String((r && r.guName) || '').trim();
     if (!sido || !gu) return null;
     if (type1GuBenchData !== shData) { type1GuBenchData = shData; type1GuBenchCache = {}; }
@@ -1010,13 +1101,13 @@
   }
 
   // 동네 토지 평당가 기준: 단독/다가구 버킷 표본 3건 이상 우선 → 없으면 all.med
-  //  · 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다(⭐ 선호 핵심지 44곳·수도권은 type1LandMedPass 에서 문턱 해제/별도 컷).
+  //  · 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다(⭐ 선호 핵심지 70곳·수도권은 type1LandMedPass 에서 문턱 해제/별도 컷).
   //  · 5년 보충(y5:true) 동은 bench.y5 = true 로 표시해 툴팁에 '5년 실거래 기준' 을 적는다.
   //  · ⭐ 핵심지 동·수도권 3개 버튼 동에 1년·5년 기준값이 없으면 같은 시군구 동 중간값(type1GuBench · fallback:'gu')으로 폴백한다.
   function type1BenchForRow(r) {
     const rec = shRecForRow(r);
     if (!type1LandMedPass(r, rec)) return null;
-    const core = isCoreDong(r.dongShort || r.dong);
+    const core = !!coreDongOfRow(r);
     const sido = rhSidoNorm((r && r.sido) || '');
     const metroLowSample = (sido === '경기' || sido === '인천');   // 경기·인천: n=1·2건 1건 착시 방지 — 구 중간값 추정치로 안전 폴백
     const recMed = (rec && rec.all) ? Number(rec.all.med) : 0;
@@ -1047,11 +1138,12 @@
     if (r.type1Evaluated) return !!r.type1Pass;
     r.type1Evaluated = true;
     r.type1Pass = false;
-    if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false;
+    const coreRow = !!coreDongOfRow(r);
+    if ((isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) && !coreRow) return false;   // 읍·면·리는 동·가 매물만 (⭐ 핵심지 아산시 배방읍 북수리·장재리는 허용)
     if (!shData || !shData.data) return false;
-    const core = isCoreDong(r.dongShort || r.dong) || METRO_SIDO.has(rhSidoNorm((r && r.sido) || ''));
+    const core = coreRow || METRO_SIDO.has(rhSidoNorm((r && r.sido) || ''));
     const rec = shRecForRow(r);
-    if (!type1LandMedPass(r, rec)) return false;   // ⭐ 선호 핵심지 44곳은 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
+    if (!type1LandMedPass(r, rec)) return false;   // ⭐ 선호 핵심지 70곳은 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
     if (!(Number(r.landAreaSqm) > 0) || !(Number(r.pyeong) >= TYPE1_MIN_PYEONG)) return false;
     if (!(r.priceManwon > 0)) return false;
     if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
@@ -1202,21 +1294,22 @@
   //  · 읍·면·리 법정동 매물
   //  · 전용면적 AUTO25_MIN_PYEONG(10평) 미만
   //  · 수도권 3개 버튼 고정 행(r.metroFixed): 사용승인일 15년 이상(2012년 이하 준공)만 — 연식 '-'는 통과 못 함
-  //  · 경기·인천: 서울급 핵심 동 화이트리스트(isMetroCoreDong · 시군구+법정동 쌍 · 경기 131곳·인천 26곳) 통과한 동만 — 빌라류·단독/다가구·전원주택·상가주택·재개발 모두
+  //  · 경기·인천: 서울급 핵심 동 화이트리스트(isMetroCoreDong · 시군구+법정동 쌍 · 경기 139곳·인천 27곳 = 166곳) 통과한 동만 — 빌라류·단독/다가구·전원주택·상가주택·재개발 모두
   //  · 토지 기준 행(r.type1: 단독/다가구·전원주택·상가주택·재개발)은 동네 토지 평당가 기준(type1PreFilterPass)
   //  · 빌라류는 실거래추정가 대비 AUTO25_MIN_RH_DISCOUNT(-30%) 보다 덜 싼 매물(표시 비율 > -30.0%) 또는 실거래추정가 없음(표본 부족 '-')
   //  · 5년 보충(y5) 동은 5년 실거래 기준으로 비교하고, 5년도 0건인 수도권 동은 구 중간값 추정치로 표본 부족 시 -30% 문턱 없이 통과
   // rh_estimate.json 이 아직/실패로 없으면 실거래 조건은 건너뛰고 평수 조건만 본다.
   function auto25PreFilterPass(r) {
     if (!r) return false;
-    if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false; // 읍·면·리는 동·가 매물만 남긴다
+    const coreRow = !!coreDongOfRow(r);
+    if ((isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) && !coreRow) return false; // 읍·면·리는 동·가 매물만 남긴다 (⭐ 핵심지 아산시 배방읍 북수리·장재리는 허용)
     if (!(Number(r.pyeong) >= AUTO25_MIN_PYEONG)) return false;
     if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
     if (r.metroFixed && !rowAge15Pass(r)) return false;   // 사용승인일 15년 이상(2012년 이하 준공)만
     if (!metroSeoulGradePass(r)) return false;            // 경기·인천: 서울급 핵심 동 화이트리스트(isMetroCoreDong)만 남긴다
     if (r.type1) return type1PreFilterPass(r);            // 단독/다가구·전원주택·상가주택·재개발: 토지 평당가 기준
     if (!rhData || !rhData.data) return true;
-    const localCore = !!r.sido && !METRO_SIDO.has(rhSidoNorm(r.sido)) && isCoreDong(r.dongShort || r.dong);
+    const localCore = !!r.sido && !METRO_SIDO.has(rhSidoNorm(r.sido)) && coreRow;
     const metroRow = !!r.sido && METRO_SIDO.has(rhSidoNorm(r.sido));
     const e = rhEstimateFor(r);
     if (e && e.fallback === 'gu') return true;             // ⭐ 핵심지·수도권 동 5년 0건 → 구 중간값 추정치: 표본 부족으로 -30% 문턱 없이 통과
@@ -1272,7 +1365,7 @@
     const e = rhEstimateFor(r);
     if (!e || e.insufficient) {
       const sidoNo = rhSidoNorm((r && r.sido) || '');
-      const localCoreNo = !!(r && r.sido && (METRO_SIDO.has(sidoNo) || (!METRO_SIDO.has(sidoNo) && isCoreDong(r.dongShort || r.dong))));
+      const localCoreNo = !!(r && r.sido && (METRO_SIDO.has(sidoNo) || (!METRO_SIDO.has(sidoNo) && coreDongOfRow(r))));
       const noneTip = localCoreNo ? '동 5년 0건 → 구 중간값도 없어 실거래추정 -' : '실거래 표본 부족';
       return `<span class="rh-none" title="${escHtml(noneTip)}">-</span>`;
     }
@@ -1407,6 +1500,71 @@
   // 역세권 줄만 그린 HTML (기존 검증용 함수 이름 유지)
   function stationCellHtml(r) {
     return stationInfoFor(r).html;
+  }
+
+  // ── 핵심 앵커(대학·대기업·특구·백화점·법원) 직선거리 1km 이내 — `역세권/재개발` 열에 역·재개발과 함께 줄바꿈으로 표시 ──
+  //  좌표 실측: Kakao/Google 지도 places·geocode (2027-01-02) · 대학은 캠퍼스 대표 좌표, 기업·몰·법원은 사업장·점포·청사 좌표
+  //  · 셀에는 1km 이내 가장 가까운 앵커 1개만 `경북대 420m` 처럼 표시(역세권과 같은 초록 st-near 스타일)
+  //  · 툴팁: 대학은 `대학교 캠퍼스 기준 직선거리`, 기업·몰·법원은 `핵심 앵커 기준 직선거리`
+  const ANCHOR_NEAR_M = 1000;
+  const NEAR_ANCHORS = [
+    // 대학 (캠퍼스 대표 좌표)
+    ['부산대', 35.232787, 129.082898, '대학', '부산대학교 부산캠퍼스'],
+    ['부경대', 35.116618, 129.092479, '대학', '국립부경대학교 용당캠퍼스'],
+    ['경북대', 35.890630, 128.612178, '대학', '경북대학교 대구캠퍼스'],
+    ['충남대', 36.368814, 127.346876, '대학', '충남대학교 대덕캠퍼스'],
+    ['KAIST', 36.370533, 127.361293, '대학', 'KAIST 본원'],
+    ['전남대', 35.175962, 126.908565, '대학', '전남대학교 광주캠퍼스'],
+    ['전북대', 35.845721, 127.129605, '대학', '전북대학교 전주캠퍼스'],
+    // 대기업·IT·특구
+    ['삼성전자 기흥', 37.227778, 127.083807, '기업', '삼성전자 기흥사업장'],
+    ['삼성전자 천안', 36.841143, 127.117415, '기업', '삼성전자·삼성디스플레이 천안캠퍼스'],
+    ['삼성전자 온양', 36.765680, 127.062968, '기업', '삼성전자 온양사업장'],
+    ['SK하이닉스 청주', 36.651668, 127.433375, '기업', 'SK하이닉스 청주사업장'],
+    ['판교테크노밸리', 37.403300, 127.100927, '기업', '판교테크노밸리'],
+    ['대덕특구', 36.424802, 127.400237, '기업', '대덕테크노밸리(관평동)'],
+    ['대덕특구', 36.384798, 127.378089, '기업', '대덕연구단지(도룡동)'],
+    // 백화점·복합몰
+    ['더현대 광주', 35.162054, 126.890646, '몰', '더현대 광주(2029년 5월 예정)'],
+    ['더 그레이트 광주', 35.160408, 126.880000, '몰', '더 그레이트 광주(광천터미널 복합화)'],
+    ['대구신세계', 35.877797, 128.628965, '몰', '신세계백화점 대구점'],
+    ['스타필드 청라', 37.549088, 126.617974, '몰', '스타필드 청라(2027년 12월 예정)'],
+    ['스타필드 수원', 37.287482, 126.990837, '몰', '스타필드 수원'],
+    ['스타필드 고양', 37.647079, 126.895430, '몰', '스타필드 고양'],
+    ['롯데백화점 동탄', 37.200700, 127.098105, '몰', '롯데백화점 동탄점'],
+    ['롯데 전주', 35.841064, 127.126180, '몰', '전주종합경기장 복합몰(타임빌라스 전주 예정)'],
+    // 법원
+    ['부산지법', 35.192783, 129.073599, '법원', '부산지방법원'],
+    ['대구지법', 35.862332, 128.628648, '법원', '대구지방법원'],
+    ['대전지법', 36.354663, 127.389285, '법원', '대전지방법원'],
+    ['울산지법', 35.539345, 129.287506, '법원', '울산지방법원'],
+    ['전주지법', 35.842514, 127.074848, '법원', '전주지방법원']
+  ];
+
+  // 매물 좌표에서 가장 가까운 핵심 앵커 1개 (대학·기업·몰·법원 통합 · 거리순)
+  function nearestAnchor(lat, lng) {
+    if (!Array.isArray(NEAR_ANCHORS) || !NEAR_ANCHORS.length) return null;
+    const la = Number(lat), ln = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(ln) || la === 0 || ln === 0) return null;
+    let best = null;
+    for (let i = 0; i < NEAR_ANCHORS.length; i++) {
+      const a = NEAR_ANCHORS[i];
+      const dist = haversineMeters(la, ln, Number(a[1]), Number(a[2]));
+      if (!best || dist < best.dist) best = { name: a[0], dist, kind: a[3] || '', full: a[4] || a[0] };
+    }
+    return best;
+  }
+
+  // 앵커 상태 — 직선 1,000m(1km) 이내 가장 가까운 앵커 1개만 `경북대 420m`(초록) · 1km 밖/좌표 없음 = none
+  function anchorInfoFor(r) {
+    if (!rowHasCoords(r)) return { state: 'none', tip: '', html: '' };
+    const near = nearestAnchor(r.lat, r.lng);
+    if (!near) return { state: 'none', tip: '', html: '' };
+    const meters = Math.round(near.dist);
+    if (meters > ANCHOR_NEAR_M) return { state: 'far', tip: `가장 가까운 대학·앵커: ${near.name} ${meters}m`, html: '' };
+    const basis = near.kind === '대학' ? '대학교 캠퍼스 기준 직선거리' : '핵심 앵커 기준 직선거리';
+    const tip = `${near.name} ${meters}m (${basis} · 1km 이내 · ${near.full})`;
+    return { state: 'near', tip, html: `<span class="st-near an-near" title="${escHtml(tip)}">${escHtml(near.name)} ${meters}m</span>` };
   }
 
   // ── 재개발·정비구역 — data/redev_zones.json (전국 3,559구역 폴리곤 = 서울 OA-22712 상세 2,079 + 국토교통부 VWorld 비서울 1,480 · CC BY · 2026-12-09 기준) ──
@@ -1572,13 +1730,23 @@
     const rd = redevInfoFor(r);
     const hasSt = st.state === 'near';
     const hasRd = rd.state === 'zone' || rd.state === 'text';
+    const an = anchorInfoFor(r);
+    const hasAn = an.state === 'near';
+    const stTipExtra = (st.state === 'far' || st.state === 'nocoord') ? st.tip : '';
+    if (hasAn) {
+      const parts = [];
+      if (hasSt) parts.push(`<div class="st-line">${st.html}</div>`);
+      parts.push(`<div class="an-line">${an.html}</div>`);
+      if (hasRd) parts.push(`<div class="rd-line">${redevBadgeHtml(rd, hasSt ? '' : stTipExtra)}</div>`);
+      if (parts.length === 1) return an.html;
+      return parts.join('');
+    }
     if (hasSt && hasRd) {
       return `<div class="st-line">${st.html}</div><div class="rd-line">${redevBadgeHtml(rd)}</div>`;
     }
     if (hasSt) return st.html;
     if (hasRd) {
-      const extra = (st.state === 'far' || st.state === 'nocoord') ? st.tip : '';
-      return redevBadgeHtml(rd, extra);
+      return redevBadgeHtml(rd, stTipExtra);
     }
     const rdTxt = rd.state === 'loading' ? '재개발 정보 불러오는 중'
       : (rd.state === 'error' ? '재개발 정보를 불러오지 못했습니다' : '재개발 해당 없음');
@@ -2616,7 +2784,7 @@
   }
 
   // ── 유형3 전국 핵심지 · 유형1 단독·다가구 자동 순회 ──
-  // 범위: 지방 핵심 8개 시 해당 48개 구 전용 (CORE_SCOPE_UNITS) · 표시 동은 ⭐ 선호 핵심지 44곳만
+  // 범위: 지방 핵심 11개 시 해당 52개 구 전용 (CORE_SCOPE_UNITS) · 표시 동은 ⭐ 선호 핵심지 70곳만
   async function runTypeAuto(kind, opts) {
     const isType1 = kind === 'type1';
     if (auto25Running && auto25Program === kind) { auto25Stop = true; updateAuto25UI(); return; }
@@ -2696,7 +2864,7 @@
         const r = auto25RowFromItem(it, gu.name, gu.sido);
         if (!r) return;
         if (auto25Map.has(r.articleNo)) return;
-        if (!typeScopeDongPass(r)) return;   // 비수도권은 ⭐ 선호 핵심지 44곳 동만 (공시가 조회 전에 조용히 생략)
+        if (!typeScopeDongPass(r)) return;   // 비수도권은 ⭐ 선호 핵심지 70곳 동만 (공시가 조회 전에 조용히 생략)
         r.priceCapManwon = Math.round(capWon / 10000);
         if (isType1) {
           r.type1 = true;
@@ -2811,7 +2979,7 @@
 #custom-villa-panel td.c-station { white-space:normal; line-height:1.25; word-break:keep-all; }
 #custom-villa-panel .st-near { color:#02a84c; font-weight:700; }
 #custom-villa-panel .st-none { color:#8b95a1; font-size:12px; }
-#custom-villa-panel .st-line, #custom-villa-panel .rd-line { line-height:1.3; }
+#custom-villa-panel .st-line, #custom-villa-panel .rd-line, #custom-villa-panel .an-line { line-height:1.3; }
 #custom-villa-panel .rd-badge { display:inline-block; padding:0 4px; border-radius:4px; font-size:11px; font-weight:700; line-height:1.5; white-space:nowrap; }
 #custom-villa-panel .rd-b { color:#2563eb; background:#eff6ff; border:1px solid #bfdbfe; }
 #custom-villa-panel .rd-p { color:#7c3aed; background:#f5f3ff; border:1px solid #ddd6fe; }
@@ -2927,7 +3095,7 @@
         const avgPerPyeong = items.length
           ? items.reduce((sum, item) => sum + item.perPyeong, 0) / items.length
           : 0;
-        const core = isCoreDong((items[0] && (items[0].dongShort || items[0].dong)) || dong) ? 1 : 0;
+        const core = (items[0] && coreDongOfRow(items[0])) ? 1 : 0;
         const sortedItems = [...items].sort((a, b) => {
           const da = rowDiscountPct(a), db = rowDiscountPct(b);
           if (da !== db) return ascSort ? da - db : db - da;
@@ -3138,7 +3306,7 @@
       const isNewGroup = r.dong !== prevDong;
       prevDong = r.dong;
       const rowCore = isTypeMode
-        ? isCoreDong((r && (r.dongShort || r.dong)) || r.dong)
+        ? !!coreDongOfRow(r)
         : (auto25Mode && auto25Program === 'metro' && isMetroCoreDong(r));   // 경기·인천 화이트리스트 핵심 동도 ⭐ 수평전개
       const groupCore = rowCore;
       const groupStar = groupCore ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : '';
@@ -3241,7 +3409,7 @@
                 <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -)">공시가 · 비율</th>
                 <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편) · 1년 0건 동은 5년 실거래 기준(2022~2026) · 5년도 0건인 ⭐ 핵심지 동은 동 5년 0건 → 구 중간값 추정치' : rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
-                <th class="c-station-h" title="역세권: 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 1km 밖/좌표 없음은 - ｜ 재개발: 전국 재개발·정비구역 공식 폴리곤 3,559구역(서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480, CC BY · data/redev_zones.json · 서울 2026-09-10 · VWorld 2026-12-09) 안이면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 서울은 준공·입주·사용승인 완료 단지 뺌 · 비서울 VWorld는 툴팁에 국토교통부 VWorld · 2026-12-09 기준 (추진단계 정보 없음)) · 폴리곤 밖이면 매물 설명 단서로 '재개발?'(확인 필요) · 둘 다면 위아래 2줄">역세권/재개발</th>
+                <th class="c-station-h" title="역세권: 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 1km 밖/좌표 없음은 - ｜ 재개발: 전국 재개발·정비구역 공식 폴리곤 3,559구역(서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480, CC BY · data/redev_zones.json · 서울 2026-09-10 · VWorld 2026-12-09) 안이면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 서울은 준공·입주·사용승인 완료 단지 뺌 · 비서울 VWorld는 툴팁에 국토교통부 VWorld · 2026-12-09 기준 (추진단계 정보 없음)) · 폴리곤 밖이면 매물 설명 단서로 '재개발?'(확인 필요) ｜ 대학·핵심 앵커: 1km(1,000m) 이내 가장 가까운 대학(부산대·부경대·경북대·충남대·KAIST·전남대·전북대)·기업·몰·법원 앵커 1곳을 초록 글씨로 이름·거리 표시(예: 경북대 420m — 툴팁에 대학교 캠퍼스 기준 직선거리 / 핵심 앵커 기준 직선거리) · 역세권·앵커·재개발은 줄바꿈 2~3줄">역세권/재개발</th>
                 <th class="c-num">연식</th>
                 <th class="c-num">방/욕</th>
               </tr>
@@ -3442,7 +3610,7 @@
   const BTN_TIP_COLUMNS = [
     '■ 표 열(10개): 동 · 평수 · 평당가 · 가격 · 공시가·비율 · 실거래추정 · 층 · 역세권/재개발 · 연식 · 방/욕',
     '■ 평수(건물 / 대지): 윗줄 `건물 XX.X평` — 빌라류(A05·A06·A07·C02)는 전용면적, 단독·다가구·전원주택·상가주택·재개발(C03·D05·C04·F01)은 연면적(floorSpace·supplySpace) · 아랫줄 `대지 XX.X평` — 대지면적·대지지분(spaceInfo.landSpace) · 실제 API 면적값이 있을 때만 표시하고 없으면 `건물 -` · `대지 -` 로 두고 추측하지 않음 · 정렬은 기존 평수(빌라류 전용 · 토지 기준 행 대지) 기준 그대로',
-    '■ 역세권/재개발: ① 역세권 — 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 초록 글씨로 역명·거리(예: 수유 320m) 표시 · OSM 전철역 좌표(data/stations.json 988역) 기준 · 1km 밖이거나 좌표가 없으면 - · 칸에 마우스를 대면 "수유역 320m (직선 1km 이내 · OSM 좌표 기준)" 또는 "가장 가까운 역: ○○역 1,100m" 로 자세히 표시 ② 재개발 — 전국 재개발·정비구역 공식 폴리곤 3,559구역 (서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480, CC BY · data/redev_zones.json · 서울 2026-09-10 · VWorld 2026-12-09)에 매물 좌표가 들어가면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 서울은 준공·입주·사용승인 완료 단지 뺌 · 비서울 VWorld 구역은 툴팁에 국토교통부 VWorld · 2026-12-09 기준 (추진단계 정보 없음)) 표시, 폴리곤 밖이면 매물 설명의 재개발·신통기획·모아타운·정비구역·도심공공·가로주택정비·재정비촉진 단서로 `재개발?` 같은 물음표 배지(툴팁에 확인 필요) · 둘 다 해당하면 위아래 2줄, 둘 다 없으면 -'
+    '■ 역세권/재개발: ① 역세권 — 가장 가까운 전철역까지 직선거리(Haversine) 1km(1,000m) 이내면 초록 글씨로 역명·거리(예: 수유 320m) 표시 · OSM 전철역 좌표(data/stations.json 988역) 기준 · 1km 밖이거나 좌표가 없으면 - · 칸에 마우스를 대면 "수유역 320m (직선 1km 이내 · OSM 좌표 기준)" 또는 "가장 가까운 역: ○○역 1,100m" 로 자세히 표시 ② 재개발 — 전국 재개발·정비구역 공식 폴리곤 3,559구역 (서울 상세 2,079 + 국토교통부 VWorld 비서울 1,480, CC BY · data/redev_zones.json · 서울 2026-09-10 · VWorld 2026-12-09)에 매물 좌표가 들어가면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 서울은 준공·입주·사용승인 완료 단지 뺌 · 비서울 VWorld 구역은 툴팁에 국토교통부 VWorld · 2026-12-09 기준 (추진단계 정보 없음)) 표시, 폴리곤 밖이면 매물 설명의 재개발·신통기획·모아타운·정비구역·도심공공·가로주택정비·재정비촉진 단서로 `재개발?` 같은 물음표 배지(툴팁에 확인 필요) ③ 대학·핵심 앵커 — 대학(부산대·부경대·경북대·충남대·KAIST·전남대·전북대) · 대기업·특구(삼성전자 기흥/천안/온양 · SK하이닉스 청주 · 판교테크노밸리 · 대덕특구) · 백화점·복합몰(더현대 광주 · 더 그레이트 광주 · 대구신세계 · 스타필드 청라/수원/고양 · 롯데백화점 동탄 · 롯데 전주) · 법원(부산지법·대구지법·대전지법·울산지법·전주지법) 중 가장 가까운 1곳까지 직선거리(Haversine) 1km(1,000m) 이내면 초록 글씨로 이름·거리(예: 경북대 420m · 삼성전자 기흥 260m) 표시 · 툴팁에 대학은 `대학교 캠퍼스 기준 직선거리`, 기업·몰·법원은 `핵심 앵커 기준 직선거리` · 역세권·앵커·재개발은 줄바꿈 2~3줄, 모두 없으면 -'
   ];
 
   // 유형1·유형3 전국 핵심지 버튼 2종 (네이버 그린 라이트 아웃라인) — 버튼은 총 5개(유형 2 + 지역 자동 3)
@@ -3450,8 +3618,8 @@
     {
       key: 'type1', id: 'custom-villa-type1', text: TYPE1_NAME,
       tip: [
-      '유형1 · 단독·다가구·상가주택 — 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 48개 구를 순서대로 돌며 ⭐ 선호 핵심지 44곳 동의 단독/다가구·상가주택 매물을 토지 평당가 기준으로 모읍니다.',
-      '■ 지역: 지방 핵심 8개 시 48개 구 (서울·인천·경기 수도권 없음) · 표시 동: ⭐ 선호 핵심지 44곳 동만 (나머지 동은 공시가 조회 전에 생략)',
+      '유형1 · 단독·다가구·상가주택 — 지방 핵심 11개 시(부산·대구·광주·대전·울산·세종·전주·창원·청주·천안·아산) 해당 52개 구를 순서대로 돌며 ⭐ 선호 핵심지 70곳 동의 단독/다가구·상가주택 매물을 토지 평당가 기준으로 모읍니다.',
+      '■ 지역: 지방 핵심 11개 시 52개 구 (서울·인천·경기 수도권 없음) · 표시 동: ⭐ 선호 핵심지 70곳 동만 — 시도+시군구+법정동 쌍 매칭(동명이인 0건) · 나머지 동은 공시가 조회 전에 생략)',
       '· 부산 16: 부산진구 · 동구 · 남구 · 동래구 · 연제구 · 수영구 · 해운대구 · 중구 · 서구 · 영도구 · 북구 · 사하구 · 금정구 · 강서구 · 사상구 · 기장군',
       '· 대구 9: 수성구 · 달서구 · 중구 · 동구 · 서구 · 남구 · 북구 · 달성군 · 군위군',
       '· 광주 5: 남구 · 동구 · 서구 · 북구 · 광산구',
@@ -3460,21 +3628,23 @@
       '· 세종 1: 세종시',
       '· 전주 2: 덕진구 · 완산구',
       '· 창원 5: 성산구 · 마산합포구 · 의창구 · 마산회원구 · 진해구',
+      '· 청주 2: 청주시 흥덕구 · 청주시 서원구',
+      '· 천안·아산 2: 천안시 서북구 · 아산시',
       '■ 거래·유형: 매매 / 단독/다가구(C03)·상가주택(D05) — 평당가는 토지 평당가(매매가 ÷ 대지 평수)',
-      '■ 가격: 비수도권 2억 2,000만 원 이하 (지방 핵심 8개 시)',
+      '■ 가격: 비수도권 2억 2,000만 원 이하 (지방 핵심 11개 시)',
       '■ 연식: 제한 없음',
-      '■ 면적·동: 대지 10평 이상 · 읍·면·리 매물은 뺌 · 건물 통매매가 아니면(전유부 있음) 전체 대지가 아니라 전유부 비율만큼의 대지지분으로 계산 · 층/호실 부분 매매(B1·3층 등)는 표에 넣지 않음',
+      '■ 면적·동: 대지 10평 이상 · 읍·면·리 매물은 뺌(⭐ 핵심지인 아산시 배방읍 북수리·장재리는 포함) · 건물 통매매가 아니면(전유부 있음) 전체 대지가 아니라 전유부 비율만큼의 대지지분으로 계산 · 층/호실 부분 매매(B1·3층 등)는 표에 넣지 않음',
       '■ 위장·부분매매 거르기: ① 목록 요약(매물명+특징 설명)에 다세대·연립(주택)·빌라·도시형생활주택(도생)·구분등기·오피스텔·호실·전유·원룸·투룸·쓰리룸·고시원 단서가 있거나 매물명이 아파트면 표에 넣지 않음 · ② 부분매매 단서(건물만·건물부분·부분매매·부속토지·토지지분·지분매매·층만·세대만·호실매매)도 표에 넣지 않음 · ③ 상세 중개사 설명(ArticleRealtorDescription)에서도 다세대·연립주택·도시형생활·도생·구분등기·오피스텔·호실·전유·원룸·투룸·쓰리룸·고시원과 부분매매 단서를 거름 — 빌라·아파트·연립은 중개사 홍보문 오탐이 있어 목록 요약에서만 봄 · ④ 구조적: 연면적이 대지의 1.5배를 넘는데 동네 토지 평당가 대비 -75% 이하면 부분매매로 보고 표에 넣지 않음',
-      '■ 시세·공시가 기준: 동네 토지 평당가 중간값 700만 원 초과 지역만 (⭐ 선호 핵심지 44곳은 700만 문턱 해제 — 동네 기준 대비 -30% 이하 · 2억 2,000만 이하 · 대지 10평 이상만 보면 됨) · 매물 토지 평당가가 동네 기준 대비 -30% 이하 · ⭐ 핵심지 동은 최근 1년 실거래 0건이어도 빼지 않음: 1년 0건 동만 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌)로 실거래추정을 채워 무조건 표시(구 중간값도 없으면 실거래추정 -) · 공시가·비율은 - (단독·다가구·상가주택은 호별 공시가 미제공) · 실거래추정 = 동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 대지 평수',
+      '■ 시세·공시가 기준: 동네 토지 평당가 중간값 700만 원 초과 지역만 (⭐ 선호 핵심지 70곳은 700만 문턱 해제 — 동네 기준 대비 -30% 이하 · 2억 2,000만 이하 · 대지 10평 이상만 보면 됨) · 매물 토지 평당가가 동네 기준 대비 -30% 이하 · ⭐ 핵심지 동은 최근 1년 실거래 0건이어도 빼지 않음: 1년 0건 동만 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌)로 실거래추정을 채워 무조건 표시(구 중간값도 없으면 실거래추정 -) · 공시가·비율은 - (단독·다가구·상가주택은 호별 공시가 미제공) · 실거래추정 = 동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 대지 평수',
       ...BTN_TIP_COLUMNS,
-      '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환'
+      '■ 정렬: ⭐ 선호 핵심지 70곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n')
     },
     {
       key: 'type3', id: 'custom-villa-type3', text: TYPE3_NAME,
       tip: [
-      '유형3 · 다세대·연립·도시형생활주택 — 지방 핵심 8개 시(부산·대구·광주·대전·울산·세종·전주·창원) 해당 48개 구를 순서대로 돌며 ⭐ 선호 핵심지 44곳 동의 빌라·연립·다세대·도시형생활주택 매물을 모읍니다.',
-      '■ 지역: 지방 핵심 8개 시 48개 구 (서울·인천·경기 수도권 없음) · 표시 동: ⭐ 선호 핵심지 44곳 동만 (나머지 동은 공시가 조회 전에 생략)',
+      '유형3 · 다세대·연립·도시형생활주택 — 지방 핵심 11개 시(부산·대구·광주·대전·울산·세종·전주·창원·청주·천안·아산) 해당 52개 구를 순서대로 돌며 ⭐ 선호 핵심지 70곳 동의 빌라·연립·다세대·도시형생활주택 매물을 모읍니다.',
+      '■ 지역: 지방 핵심 11개 시 52개 구 (서울·인천·경기 수도권 없음) · 표시 동: ⭐ 선호 핵심지 70곳 동만 — 시도+시군구+법정동 쌍 매칭(동명이인 0건) · 나머지 동은 공시가 조회 전에 생략)',
       '· 부산 16: 부산진구 · 동구 · 남구 · 동래구 · 연제구 · 수영구 · 해운대구 · 중구 · 서구 · 영도구 · 북구 · 사하구 · 금정구 · 강서구 · 사상구 · 기장군',
       '· 대구 9: 수성구 · 달서구 · 중구 · 동구 · 서구 · 남구 · 북구 · 달성군 · 군위군',
       '· 광주 5: 남구 · 동구 · 서구 · 북구 · 광산구',
@@ -3483,13 +3653,15 @@
       '· 세종 1: 세종시',
       '· 전주 2: 덕진구 · 완산구',
       '· 창원 5: 성산구 · 마산합포구 · 의창구 · 마산회원구 · 진해구',
+      '· 청주 2: 청주시 흥덕구 · 청주시 서원구',
+      '· 천안·아산 2: 천안시 서북구 · 아산시',
       '■ 거래·유형: 매매 / 빌라·연립·다세대·도시형생활주택(도생) — A05 연립·A06 다세대·A07 도시형생활주택·C02 빌라',
-      '■ 가격: 비수도권 2억 2,000만 원 이하 (지방 핵심 8개 시)',
+      '■ 가격: 비수도권 2억 2,000만 원 이하 (지방 핵심 11개 시)',
       '■ 연식: 제한 없음',
-      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌',
+      '■ 면적·동: 전용 10평 이상 · 읍·면·리 매물은 뺌(⭐ 핵심지인 아산시 배방읍 북수리·장재리는 포함)',
       '■ 시세·공시가 기준: 실거래추정 -30% 이하 (국토부 연립·다세대 실거래 중간값 × 전용면적, 전국 3단 키까지) · ⭐ 핵심지 동은 최근 1년 실거래 0건이어도 빼지 않음: 1년 0건 동만 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌)로 실거래추정을 채워 표본 부족으로 -30% 문턱 없이 표시(구 중간값도 없으면 실거래추정 -) · 공시가 비율 130% 이하 (공시가 없음 포함) · 저/N층은 반지하 호실을 먼저 봅니다',
       ...BTN_TIP_COLUMNS,
-      '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환'
+      '■ 정렬: ⭐ 선호 핵심지 70곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n')
     }
   ];
@@ -3523,9 +3695,9 @@
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n'),
     incheon: [
-      '인천 4개 자동 — 인천 4개 구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
-      '■ 지역: 인천 4개 구 (4개) — 부평구 · 남동구 · 연수구 · 미추홀구',
-      '■ 서울급 입지 컷(핵심 동 화이트리스트): 경기·인천은 구(시군구) 숫자 컷이 아니라 시군구+법정동 쌍 화이트리스트(isMetroCoreDong · 인천 4개 구 26곳 · 경기 20개 시·구 131곳 = 157곳)에 있는 서울급 핵심 동만 남깁니다 — 철도·역세권·대규모 주거/업무·준서울 입지 · 사리현동·산황동·문봉동·설문동·성석동·지영동·중산동 같은 외곽·농지·전원 동은 100% 차단(1건 고가 거래 착시 차단) · 동명이인 타 구 혼입 방지(시군구+동 쌍 매칭: 예 부평구·남동구·연수구·미추홀구 밖 같은 이름 동 차단) · 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · ⭐ 핵심 동 표시',
+      '인천 5개 자동 — 인천 5개 구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 인천 5개 구 (5개) — 부평구 · 남동구 · 연수구 · 미추홀구 · 서해구',
+      '■ 서울급 입지 컷(핵심 동 화이트리스트): 경기·인천은 구(시군구) 숫자 컷이 아니라 시군구+법정동 쌍 화이트리스트(isMetroCoreDong · 인천 5개 구 27곳 · 경기 22개 시·구 139곳 = 166곳)에 있는 서울급 핵심 동만 남깁니다 — 철도·역세권·대규모 주거/업무·준서울 입지 · 사리현동·산황동·문봉동·설문동·성석동·지영동·중산동 같은 외곽·농지·전원 동은 100% 차단(1건 고가 거래 착시 차단) · 동명이인 타 구 혼입 방지(시군구+동 쌍 매칭: 예 부평구·남동구·연수구·미추홀구·서해구 밖 같은 이름 동 차단) · 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · ⭐ 핵심 동 표시',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
       '■ 가격: 매매가 1억 1,000만 원 이하',
       '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
@@ -3535,9 +3707,9 @@
       '■ 정렬: 동네별 묶음(동네 순위·평균 평당가순) · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n'),
     gyeonggi: [
-      '경기 20개 자동 — 경기 20개 시·구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
-      '■ 지역: 경기 20개 시·구 (20개) — 과천시 · 성남시 분당구 · 성남시 수정구 · 성남시 중원구 · 광명시 · 하남시 · 구리시 · 안양시 동안구 · 안양시 만안구 · 의왕시 · 군포시 · 부천시 원미구 · 부천시 소사구 · 부천시 오정구 · 고양시 덕양구 · 고양시 일산동구 · 수원시 영통구 · 수원시 팔달구 · 용인시 수지구 · 용인시 기흥구',
-      '■ 서울급 입지 컷(핵심 동 화이트리스트): 경기·인천은 구(시군구) 숫자 컷이 아니라 시군구+법정동 쌍 화이트리스트(isMetroCoreDong · 경기 20개 시·구 131곳 · 인천 4개 구 26곳 = 157곳)에 있는 서울급 핵심 동만 남깁니다 — 철도·역세권·대규모 주거/업무·준서울 입지 · 사리현동·산황동·문봉동·설문동·성석동·지영동·중산동 같은 외곽·농지·전원 동은 100% 차단(1건 고가 거래 착시 차단) · 동명이인 타 구 혼입 방지(시군구+동 쌍 매칭) · 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · ⭐ 핵심 동 표시',
+      '경기 22개 자동 — 경기 22개 시·구를 순서대로 돌며 아래 고정 조건에 맞는 매물을 한 표에 모읍니다.',
+      '■ 지역: 경기 22개 시·구 (22개) — 과천시 · 성남시 분당구 · 성남시 수정구 · 성남시 중원구 · 광명시 · 하남시 · 구리시 · 안양시 동안구 · 안양시 만안구 · 의왕시 · 군포시 · 부천시 원미구 · 부천시 소사구 · 부천시 오정구 · 고양시 덕양구 · 고양시 일산동구 · 수원시 영통구 · 수원시 팔달구 · 용인시 수지구 · 용인시 기흥구 · 수원시 장안구 · 화성시 동탄구',
+      '■ 서울급 입지 컷(핵심 동 화이트리스트): 경기·인천은 구(시군구) 숫자 컷이 아니라 시군구+법정동 쌍 화이트리스트(isMetroCoreDong · 경기 22개 시·구 139곳 · 인천 5개 구 27곳 = 166곳)에 있는 서울급 핵심 동만 남깁니다 — 철도·역세권·대규모 주거/업무·준서울 입지 · 사리현동·산황동·문봉동·설문동·성석동·지영동·중산동 같은 외곽·농지·전원 동은 100% 차단(1건 고가 거래 착시 차단) · 동명이인 타 구 혼입 방지(시군구+동 쌍 매칭) · 빌라류·단독/다가구·전원주택·상가주택·재개발 모두 · ⭐ 핵심 동 표시',
       '■ 거래·유형: 매매 / 빌라·연립·도생·재개발·단독/다가구·전원주택·상가주택 — A05 연립·A06 다세대·A07 도시형생활주택(도생)·C02 빌라·F01 재개발·C03 단독/다가구·C04 전원주택·D05 상가주택',
       '■ 가격: 매매가 1억 1,000만 원 이하',
       '■ 연식: 사용승인일 15년 이상 (2027년 기준 2012년 이하 준공 · 2013년 이후 준공은 안 나옴 · 연식 미확인 매물도 뺌)',
