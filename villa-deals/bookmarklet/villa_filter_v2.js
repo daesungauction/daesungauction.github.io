@@ -198,6 +198,15 @@
   let shAttempted = false;
   let shError = '';
 
+  // 전국 전철역 좌표 data/stations.json(OSM · 988역) — 표 `역세권` 열(직선 500m 이내) 계산용, 패널이 열릴 때 한 번만 받는다
+  //  실측(2027-01-02 fin.land.naver.com legalDivisionArticleList): 위도 = representativeArticleInfo.address.coordinates.yCoordinate, 경도 = xCoordinate
+  const STATIONS_URL = 'https://daesungauction.github.io/villa-deals/data/stations.json';
+  const STATION_NEAR_M = 500;              // 가장 가까운 역까지 직선거리 500m 이내 = 역세권
+  let stationsData = null;                 // [[역명, 위도, 경도, 지역], ...]
+  let stationsLoading = null;
+  let stationsAttempted = false;
+  let stationsError = '';
+
   // 공시가 조회 상태
   const gongsiCache = new Map();      // articleNo → { status, price, min, max, exact, prefix, hoNames, basis, reason, error }
   const buildingHoCache = new Map();  // complexNumber|buildingNumber → [{ hoName, price, baseDate, exclusiveSpace, supplySpace }]
@@ -1030,6 +1039,78 @@
     return shLoading;
   }
 
+  // ── 역세권(직선 500m 이내) — data/stations.json 전철역 좌표 ──
+  // 두 좌표(위도·경도) 사이 직선거리(m) — Haversine (지구 반지름 6,371km)
+  function haversineMeters(lat1, lng1, lat2, lng2) {
+    const toRad = (d) => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+      + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function ensureStationsData() {
+    if (stationsData || stationsAttempted) return stationsLoading;
+    stationsAttempted = true;
+    stationsLoading = fetch(STATIONS_URL)
+      .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .then(j => {
+        if (!j || !Array.isArray(j.stations)) throw new Error('형식 오류');
+        stationsData = j.stations.filter(s => Array.isArray(s) && s.length >= 3 && Number.isFinite(Number(s[1])) && Number.isFinite(Number(s[2])));
+        stationsError = '';
+      })
+      .catch(e => { stationsError = (e && e.message) ? e.message : '불러오기 실패'; })
+      .then(() => { stationsLoading = null; refreshStationCells(); });
+    return stationsLoading;
+  }
+
+  // 매물 좌표(row.lat=위도, row.lng=경도)에서 가장 가까운 역 1개 — 같은 이름 환승역이 여러 항목이어도 최소거리 1개만 남긴다
+  function nearestStation(lat, lng) {
+    if (!Array.isArray(stationsData) || !stationsData.length) return null;
+    const la = Number(lat), ln = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(ln) || la === 0 || ln === 0) return null;
+    let best = null;
+    for (let i = 0; i < stationsData.length; i++) {
+      const s = stationsData[i];
+      const dist = haversineMeters(la, ln, Number(s[1]), Number(s[2]));
+      if (!best || dist < best.dist) best = { name: s[0], dist };
+    }
+    return best;
+  }
+
+  function rowHasCoords(r) {
+    if (!r) return false;
+    const la = Number(r.lat), ln = Number(r.lng);
+    return Number.isFinite(la) && Number.isFinite(ln) && la !== 0 && ln !== 0;
+  }
+
+  // 역세권 셀: 직선 500m 이내 = `수유 320m`(초록 글씨) · 500m 밖/좌표 없음 = `-`
+  function stationCellHtml(r) {
+    if (!rowHasCoords(r)) return '<span class="st-none" title="위치 좌표 없음">-</span>';
+    if (!Array.isArray(stationsData) || !stationsData.length) {
+      return `<span class="st-none" title="${stationsError ? '역 정보를 불러오지 못했습니다' : '역 정보 불러오는 중'}">-</span>`;
+    }
+    const near = nearestStation(r.lat, r.lng);
+    if (!near) return '<span class="st-none" title="위치 좌표 없음">-</span>';
+    const meters = Math.round(near.dist);
+    if (meters <= STATION_NEAR_M) {
+      const tip = `${near.name}역 ${meters}m (직선 500m 이내 · OSM 좌표 기준)`;
+      return `<span class="st-near" title="${escHtml(tip)}">${escHtml(near.name)} ${meters}m</span>`;
+    }
+    const tip = `가장 가까운 역: ${near.name}역 ${meters}m`;
+    return `<span class="st-none" title="${escHtml(tip)}">-</span>`;
+  }
+
+  function refreshStationCells() {
+    lastRows.forEach((r, idx) => {
+      const tr = rowElByIndex(idx);
+      if (!tr) return;
+      const td = tr.querySelector('td.c-station');
+      if (td) td.innerHTML = stationCellHtml(r);
+    });
+  }
+
   function apiUrl(path) {
     return GONGSI_API + path;
   }
@@ -1668,6 +1749,12 @@
 
     // 이 목록 API의 dongName은 '1동' 같은 건물 동 이름일 수 있어 주소의 행정동(sector, 예: 혜화동)을 우선한다
     const addr = info.address || {};
+    // 위치 좌표(실측: representativeArticleInfo.address.coordinates — xCoordinate=경도, yCoordinate=위도)
+    const coords = addr.coordinates || {};
+    const latNum = Number(coords.yCoordinate);
+    const lngNum = Number(coords.xCoordinate);
+    const lat = (Number.isFinite(latNum) && latNum !== 0) ? latNum : null;
+    const lng = (Number.isFinite(lngNum) && lngNum !== 0) ? lngNum : null;
     let dongRaw = addr.sector ? String(addr.sector).trim() : '';
     if (!/(동|가)$/.test(dongRaw)) {
       const dn = String(info.dongName || '').trim();
@@ -1694,6 +1781,8 @@
       perPyeong,
       priceManwon,
       floor,
+      lat,
+      lng,
       yearBuilt,
       roomsBath,
       isVirtual1F: v1.isVirtual1F,
@@ -2156,12 +2245,15 @@
 #custom-villa-panel .vp-picked { margin-top:8px; min-height:15px; color:#666d75; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel .vp-progress { margin-top:4px; color:#02a84c; font-size:12px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #custom-villa-panel #villa-table-wrap { overflow:auto; flex:1; min-height:0; padding:0 0 18px; background:#ffffff; }
-#custom-villa-panel table.vp-table { width:100%; min-width:590px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+#custom-villa-panel table.vp-table { width:100%; min-width:720px; border-collapse:separate; border-spacing:0; table-layout:fixed; }
 #custom-villa-panel thead th { position:sticky; top:0; z-index:3; background:#f8f9fa; color:#666d75; font-size:12px; font-weight:700; padding:9px 5px; white-space:nowrap; border-bottom:1px solid #e5e8eb; }
 #custom-villa-panel tbody td { padding:8px 5px; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; color:#333d4b; border-bottom:1px solid #f0f2f5; }
 #custom-villa-panel th.c-dong, #custom-villa-panel td.c-dong { text-align:left; padding-left:10px; }
 #custom-villa-panel th.c-num, #custom-villa-panel td.c-num { text-align:right; }
 #custom-villa-panel th.c-floor-h, #custom-villa-panel td.c-floor { text-align:left; }
+#custom-villa-panel th.c-station-h, #custom-villa-panel td.c-station { text-align:left; }
+#custom-villa-panel .st-near { color:#02a84c; font-weight:700; }
+#custom-villa-panel .st-none { color:#8b95a1; font-size:12px; }
 #custom-villa-panel th.c-gongsi-h, #custom-villa-panel td.c-gongsi { text-align:right; }
 #custom-villa-panel th.c-rh-h, #custom-villa-panel td.c-rh { text-align:right; }
 #custom-villa-panel th:last-child, #custom-villa-panel td:last-child { padding-right:10px; }
@@ -2416,7 +2508,7 @@
         const rect = panel.getBoundingClientRect();
         const maxW = Math.min(window.innerWidth * 0.92, window.innerWidth - rect.left - 8);
         const maxH = Math.min(window.innerHeight * 0.92, window.innerHeight - rect.top - 8);
-        const nextW = Math.min(Math.max(520, maxW), Math.max(520, startW + (e.clientX - startX)));
+        const nextW = Math.min(Math.max(640, maxW), Math.max(640, startW + (e.clientX - startX)));
         const nextH = Math.min(Math.max(260, maxH), Math.max(260, startH + (e.clientY - startY)));
         panel.style.width = `${nextW}px`;
         panel.style.height = `${nextH}px`;
@@ -2461,8 +2553,8 @@
       panel = document.createElement('div');
       panel.id = 'custom-villa-panel';
       panel.style.cssText = `
-        position: fixed; top: 56px; right: 48px; width: 660px; max-width: 96vw; height: 72vh;
-        min-width: 520px; min-height: 260px;
+        position: fixed; top: 56px; right: 48px; width: 760px; max-width: 96vw; height: 72vh;
+        min-width: 640px; min-height: 260px;
         background: #ffffff; color: #222222; border: 1px solid #e5e8eb;
         border-radius: 12px; z-index: 999999;
         font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
@@ -2482,7 +2574,7 @@
       const groupStar = groupCore ? ' <span class="core-star" title="선호 핵심지">⭐</span>' : '';
       const groupHeaderHtml = isNewGroup ? `
         <tr class="villa-group">
-          <td colspan="9">
+          <td colspan="10">
             <span class="vg-dong">${escHtml(r.dong)}${groupStar}</span><span class="vg-avg">평균 ${r.groupAvgPerPyeong.toLocaleString()}</span>
           </td>
         </tr>
@@ -2507,6 +2599,7 @@
           <td class="c-gongsi">${gongsiCellHtml(r)}</td>
           <td class="c-rh">${rhCellHtml(r)}</td>
           <td class="c-floor">${formatFloorCell(r)}</td>
+          <td class="c-station">${stationCellHtml(r)}</td>
           <td class="c-num c-year">${escHtml(r.yearBuilt)}</td>
           <td class="c-num c-room">${escHtml(r.roomsBath)}</td>
         </tr>
@@ -2551,15 +2644,16 @@
         <div id="villa-table-wrap">
           <table class="vp-table">
             <colgroup>
-              <col style="width:12%">
-              <col style="width:9.5%">
-              <col style="width:11%">
-              <col style="width:11.5%">
-              <col style="width:15%">
-              <col style="width:15%">
-              <col style="width:11%">
-              <col style="width:7%">
+              <col style="width:10.5%">
               <col style="width:8%">
+              <col style="width:10%">
+              <col style="width:10.5%">
+              <col style="width:13.5%">
+              <col style="width:13.5%">
+              <col style="width:9.5%">
+              <col style="width:11.5%">
+              <col style="width:6%">
+              <col style="width:7%">
             </colgroup>
             <thead>
               <tr>
@@ -2570,6 +2664,7 @@
                 <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -)">공시가 · 비율</th>
                 <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편)' : rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
+                <th class="c-station-h" title="가장 가까운 전철역까지 직선거리(Haversine) 500m 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 500m 밖/좌표 없음은 -">역세권</th>
                 <th class="c-num">연식</th>
                 <th class="c-num">방/욕</th>
               </tr>
@@ -2623,6 +2718,7 @@
     };
 
     ensureRhData();
+    ensureStationsData();
     updateGongsiButtons();
     syncReopenButton(displayRows.length);
   }
