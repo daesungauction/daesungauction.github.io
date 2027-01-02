@@ -2252,6 +2252,7 @@
 #custom-villa-panel th.c-num, #custom-villa-panel td.c-num { text-align:right; }
 #custom-villa-panel th.c-floor-h, #custom-villa-panel td.c-floor { text-align:left; }
 #custom-villa-panel th.c-station-h, #custom-villa-panel td.c-station { text-align:left; }
+#custom-villa-panel td.c-station { white-space:normal; line-height:1.25; word-break:keep-all; }
 #custom-villa-panel .st-near { color:#02a84c; font-weight:700; }
 #custom-villa-panel .st-none { color:#8b95a1; font-size:12px; }
 #custom-villa-panel th.c-gongsi-h, #custom-villa-panel td.c-gongsi { text-align:right; }
