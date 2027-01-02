@@ -857,27 +857,75 @@
 
   // 유형1 토지 평당가 문턱 — 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다.
   //  단 ⭐ 선호 핵심지 44곳(CORE_DONGS · isCoreDong)은 700만 원 문턱을 해제한다 — 동네 기준 대비 -30% 이하이면 통과.
-  //  실거래 표본이 없어 기준값(all.med)이 없거나 0 이하인 동은 핵심지라도 -30% 판정이 불가능하므로 종전처럼 건너뛴다.
+  //  ⭐ 핵심지 동은 최근 1년 실거래가 0건이어도 건너뛰지 않는다 — 1년 0건 동은 sh_estimate.json 의 5년 보충(y5:true)을 보고,
+  //  그래도 5년 0건이면 같은 시군구 동 중간값(type1GuBench) 폴백으로 실거래추정을 채워 무조건 표시한다.
   function type1LandMedPass(r, rec) {
+    if (isCoreDong(r.dongShort || r.dong)) return true;   // ⭐ 핵심지 44곳: 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
     if (!rec || !rec.all || !(Number(rec.all.med) > 0)) return false;
-    if (isCoreDong(r.dongShort || r.dong)) return true;   // ⭐ 핵심지 44곳: 토지 평당가 700만 원 문턱 해제
     return Number(rec.all.med) > TYPE1_MIN_LAND_MED;
   }
 
+  // 같은 시군구(시도|시군구) 동들의 토지 평당가(all.med) 중간값 — 1년·5년 실거래가 모두 0건인 ⭐ 핵심지 동의 폴백 벤치마크.
+  //  · 읍·면·리(조치원읍·○○리 등)는 뺀 동·가 동들만 모아 동별 all.med 의 중간값을 쓴다(세종시처럼 읍·면·리가 많은 구에서 도시 동 기준이 흐려지지 않게).
+  //  · shData 가 바뀌면 캐시를 새로 만든다.
+  let type1GuBenchData = null;
+  let type1GuBenchCache = null;
+  function type1GuBench(r) {
+    if (!shData || !shData.data) return null;
+    const sido = String((r && r.sido) || '').trim();
+    const gu = String((r && r.guName) || '').trim();
+    if (!sido || !gu) return null;
+    if (type1GuBenchData !== shData) { type1GuBenchData = shData; type1GuBenchCache = {}; }
+    const pk = sido + '|' + gu;
+    if (Object.prototype.hasOwnProperty.call(type1GuBenchCache, pk)) return type1GuBenchCache[pk];
+    const prefix = pk + '|';
+    const vals = [];
+    let trades = 0;
+    const all = shData.data;
+    for (const k in all) {
+      if (k.indexOf(prefix) !== 0) continue;
+      const dongName = k.slice(prefix.length);
+      if (isEupMyeonRiName(dongName)) continue;
+      const rec = all[k];
+      const med = rec && rec.all ? Number(rec.all.med) : 0;
+      if (!(med > 0)) continue;
+      vals.push(med);
+      trades += Number(rec.all.n) || 0;
+    }
+    let bench = null;
+    if (vals.length) {
+      vals.sort((a, b) => a - b);
+      const mid = Math.floor(vals.length / 2);
+      const med = (vals.length % 2) ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+      bench = { med: Math.round(med), bucket: 'gu', n: vals.length, dongs: vals.length, allMed: Math.round(med), allN: trades, fallback: 'gu' };
+    }
+    type1GuBenchCache[pk] = bench;
+    return bench;
+  }
+
   // 동네 토지 평당가 기준: 단독/다가구 버킷 표본 3건 이상 우선 → 없으면 all.med
-  // 단, 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다(⭐ 선호 핵심지 44곳은 type1LandMedPass 에서 문턱 해제).
+  //  · 동네 전체(all) 중간값이 700만 원을 넘는 지역만 본다(⭐ 선호 핵심지 44곳은 type1LandMedPass 에서 문턱 해제).
+  //  · 5년 보충(y5:true) 동은 bench.y5 = true 로 표시해 툴팁에 '5년 실거래 기준' 을 적는다.
+  //  · ⭐ 핵심지 동에 1년·5년 기준값이 없으면 같은 시군구 동 중간값(type1GuBench · fallback:'gu')으로 폴백한다.
   function type1BenchForRow(r) {
     const rec = shRecForRow(r);
     if (!type1LandMedPass(r, rec)) return null;
-    const kind = r.type1Kind || type1KindOfRow(r);
-    const order = kind === '다가구' ? ['다가구', '단독', 'all'] : ['단독', '다가구', 'all'];
-    for (const b of order) {
-      const x = rec[b];
-      if (x && x.n >= 3 && x.med > 0) {
-        return { med: Number(x.med), bucket: b, n: Number(x.n), allMed: Number(rec.all.med), allN: Number(rec.all.n || 0) };
+    const core = isCoreDong(r.dongShort || r.dong);
+    const recMed = (rec && rec.all) ? Number(rec.all.med) : 0;
+    if (rec && recMed > 0) {
+      const kind = r.type1Kind || type1KindOfRow(r);
+      const order = kind === '다가구' ? ['다가구', '단독', 'all'] : ['단독', '다가구', 'all'];
+      const extra = rec.y5 ? { y5: true, win: '5y' } : {};
+      for (const b of order) {
+        const x = rec[b];
+        if (x && x.n >= 3 && x.med > 0) {
+          return Object.assign({ med: Number(x.med), bucket: b, n: Number(x.n), allMed: recMed, allN: Number(rec.all.n || 0) }, extra);
+        }
       }
+      return Object.assign({ med: recMed, bucket: 'all', n: Number(rec.all.n || 0), allMed: recMed, allN: Number(rec.all.n || 0) }, extra);
     }
-    return { med: Number(rec.all.med), bucket: 'all', n: Number(rec.all.n || 0), allMed: Number(rec.all.med), allN: Number(rec.all.n || 0) };
+    if (core) return type1GuBench(r);   // 5년도 0건인 ⭐ 핵심지 동 → 같은 시군구 동 중간값 폴백(없으면 null → 실거래추정 '-')
+    return null;
   }
 
   function type1PreFilterPass(r) {
@@ -887,18 +935,30 @@
     r.type1Pass = false;
     if (isEupMyeonRiName(r.dongShort) || (!r.dongShort && isEupMyeonRiName(r.dong))) return false;
     if (!shData || !shData.data) return false;
+    const core = isCoreDong(r.dongShort || r.dong);
     const rec = shRecForRow(r);
-    if (!type1LandMedPass(r, rec)) return false;   // ⭐ 선호 핵심지 44곳은 700만 원 문턱 해제(표본 없음·0 이하는 제외)
+    if (!type1LandMedPass(r, rec)) return false;   // ⭐ 선호 핵심지 44곳은 700만 원 문턱 해제 + 표본 0건이어도 빼지 않음
     if (!(Number(r.landAreaSqm) > 0) || !(Number(r.pyeong) >= TYPE1_MIN_PYEONG)) return false;
     if (!(r.priceManwon > 0)) return false;
     if (r.priceCapManwon && r.priceManwon > r.priceCapManwon) return false;
     const bench = type1BenchForRow(r);
-    if (!bench) return false;
     const listingPp = r.priceManwon / r.pyeong;
-    if (!(listingPp <= bench.med * 0.70)) return false; // 매물 토지 평당가 ≤ 동네 기준 × 0.70 (-30% 이하)
+    if (!bench) {
+      // ⭐ 핵심지 동인데 구 중간값조차 없음 → 실거래추정 '-' 로 두고 물건은 그대로 표시
+      if (!core) return false;
+      r.landBench = null;
+      r.landDiff = null;
+      r.landPerPyeongExact = listingPp;
+      r.type1Pass = true;
+      return true;
+    }
     const diff = (listingPp - bench.med) / bench.med * 100;
     const diffRounded = Math.round(diff * 10) / 10;
-    if (!(diffRounded <= TYPE1_MIN_DISCOUNT)) return false;
+    if (!bench.fallback) {
+      if (!(listingPp <= bench.med * 0.70)) return false; // 매물 토지 평당가 ≤ 동네 기준 × 0.70 (-30% 이하)
+      if (!(diffRounded <= TYPE1_MIN_DISCOUNT)) return false;
+    }
+    // bench.fallback === 'gu': 5년 실거래도 0건인 ⭐ 핵심지 동 — 표본 부족으로 놓치지 않도록 구 중간값 추정으로 무조건 통과(-30% 문턱 없음)
     r.landBench = bench;
     r.landDiff = diffRounded;
     r.landPerPyeongExact = listingPp;
@@ -915,7 +975,10 @@
     if (!d) return `<span class="gs-none">-</span>`;
     const medTxt = formatGongsiManwon(Math.round(b.med));
     const bucketTxt = b.bucket === 'all' ? '전체' : b.bucket;
-    const tip = `동네 토지 평당가 ${medTxt} (${bucketTxt} ${b.n}건 중간값 · 전체 ${b.allN}건 ${formatGongsiManwon(Math.round(b.allMed))}) · 매물 토지 평당가 ${Math.round(exact).toLocaleString()}만 · 호가 ÷ 대지면적`;
+    const y5Txt = b.y5 ? '5년 실거래 기준 · ' : '';
+    const tip = b.fallback === 'gu'
+      ? `${r.guName || ''} ${r.dongShort || ''} 동 5년 0건 → 구 중간값 추정치 · 동 ${b.n}곳 토지 평당가 중간값 ${medTxt} · 매물 토지 평당가 ${Math.round(exact).toLocaleString()}만`
+      : `${y5Txt}동네 토지 평당가 ${medTxt} (${bucketTxt} ${b.n}건 중간값 · 전체 ${b.allN}건 ${formatGongsiManwon(Math.round(b.allMed))}) · 매물 토지 평당가 ${Math.round(exact).toLocaleString()}만 · 호가 ÷ 대지면적`;
     return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">동네 ${escHtml(medTxt)}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
   }
 
@@ -1040,14 +1103,22 @@
   // 토지 기준 행(단독·다가구·전원주택·상가주택·재개발) 실거래추정 셀 — 동네 토지 평당가 중간값 × 대지 평수 = 추정가, 호가 ÷ 추정가 = 할인율
   function landEstimateCellHtml(r) {
     const b = r && r.landBench;
-    if (!b) return `<span class="rh-none" title="동네 토지 평당가 표본이 없어 추정하지 못했습니다">-</span>`;
+    if (!b) return `<span class="rh-none" title="동 5년 실거래 0건 · 같은 시군구 중간값도 없어 추정하지 못했습니다">-</span>`;
     const pyeong = Number(r.pyeong) || 0;
     const est = Math.round(b.med * pyeong);
     const d = rhDiffInfo(r.priceManwon, est);
     if (!d) return `<span class="rh-none" title="토지 평당가 표본 부족">-</span>`;
     const medTxt = formatGongsiManwon(Math.round(b.med));
     const bucketTxt = b.bucket === 'all' ? '전체' : b.bucket;
-    const tip = `${r.guName || ''} ${r.dongShort || ''} 동네 토지 평당가 ${medTxt} (${bucketTxt} ${b.n}건 중간값 · 전체 ${b.allN}건 ${formatGongsiManwon(Math.round(b.allMed))}) × 대지 ${pyeong}평 = 추정 ${formatGongsiManwon(est)} · 호가 ${formatGongsiManwon(r.priceManwon)}${r.landShareNote ? ' · ' + r.landShareNote : ''}`;
+    const tail = ` × 대지 ${pyeong}평 = 추정 ${formatGongsiManwon(est)} · 호가 ${formatGongsiManwon(r.priceManwon)}${r.landShareNote ? ' · ' + r.landShareNote : ''}`;
+    let tip;
+    if (b.fallback === 'gu') {
+      tip = `${r.guName || ''} ${r.dongShort || ''} 동 5년 0건 → 구 중간값 추정치 · ${r.guName || ''} 동 ${b.n}곳 토지 평당가 중간값 ${medTxt} (읍·면·리 뺌 · ${b.allN}건)${tail}`;
+    } else if (b.y5) {
+      tip = `5년 실거래 기준 (2022.01~2026.12 · 1년 0건 동 보충) · ${r.guName || ''} ${r.dongShort || ''} 동네 토지 평당가 ${medTxt} (${bucketTxt} ${b.n}건 중간값 · 전체 ${b.allN}건 ${formatGongsiManwon(Math.round(b.allMed))})${tail}`;
+    } else {
+      tip = `${r.guName || ''} ${r.dongShort || ''} 동네 토지 평당가 ${medTxt} (${bucketTxt} ${b.n}건 중간값 · 전체 ${b.allN}건 ${formatGongsiManwon(Math.round(b.allMed))})${tail}`;
+    }
     return `<div class="rh-cell" title="${escHtml(tip)}"><div class="rh-amount">${escHtml(rhFormatEok(est))}</div><div class="rh-diff ${d.cls}">${d.text}</div></div>`;
   }
 
@@ -2998,7 +3069,7 @@
                 <th id="th-sort-pp" class="c-num" style="cursor:pointer; color:#0284c7;">평당가 ${ascSort ? '▲' : '▼'}</th>
                 <th class="c-num">가격</th>
                 <th class="c-gongsi-h" title="네이버부동산 호별 공시가격(2026.1.1) · 호가 ÷ 공시가 (단독·다가구·전원주택·상가주택·재개발은 -)">공시가 · 비율</th>
-                <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편)' : rhHeaderTitle())}">실거래추정</th>
+                <th class="c-rh-h" title="${escHtml(isType1Mode ? '동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 매물 대지 평수 = 추정가 · 호가 ÷ 추정가 (음수 = 싼 편) · 1년 0건 동은 5년 실거래 기준(2022~2026) · 5년도 0건인 ⭐ 핵심지 동은 동 5년 0건 → 구 중간값 추정치' : rhHeaderTitle())}">실거래추정</th>
                 <th class="c-floor-h">층</th>
                 <th class="c-station-h" title="역세권: 가장 가까운 전철역까지 직선거리(Haversine) 500m 이내면 역명·거리 표시(초록) · OSM 전철역 좌표(data/stations.json) 기준 · 500m 밖/좌표 없음은 - ｜ 재개발: 서울시 공식 공간정보(data/redev_zones.json · 2,079구역 폴리곤 · 2026-09-10) 안이면 유형 배지(재개발·재건축·신통기획·모아타운·도심공공·정비구역 · 준공·입주·사용승인 완료 단지는 뺌) · 비서울은 매물 설명 단서로 '재개발?'(확인 필요) · 둘 다면 위아래 2줄">역세권/재개발</th>
                 <th class="c-num">연식</th>
@@ -3224,7 +3295,7 @@
       '■ 연식: 제한 없음',
       '■ 면적·동: 대지 10평 이상 · 읍·면·리 매물은 뺌 · 건물 통매매가 아니면(전유부 있음) 전체 대지가 아니라 전유부 비율만큼의 대지지분으로 계산 · 층/호실 부분 매매(B1·3층 등)는 표에 넣지 않음',
       '■ 위장·부분매매 거르기: ① 목록 요약(매물명+특징 설명)에 다세대·연립(주택)·빌라·도시형생활주택(도생)·구분등기·오피스텔·호실·전유·원룸·투룸·쓰리룸·고시원 단서가 있거나 매물명이 아파트면 표에 넣지 않음 · ② 부분매매 단서(건물만·건물부분·부분매매·부속토지·토지지분·지분매매·층만·세대만·호실매매)도 표에 넣지 않음 · ③ 상세 중개사 설명(ArticleRealtorDescription)에서도 다세대·연립주택·도시형생활·도생·구분등기·오피스텔·호실·전유·원룸·투룸·쓰리룸·고시원과 부분매매 단서를 거름 — 빌라·아파트·연립은 중개사 홍보문 오탐이 있어 목록 요약에서만 봄 · ④ 구조적: 연면적이 대지의 1.5배를 넘는데 동네 토지 평당가 대비 -75% 이하면 부분매매로 보고 표에 넣지 않음',
-      '■ 시세·공시가 기준: 동네 토지 평당가 중간값 700만 원 초과 지역만 (⭐ 선호 핵심지 44곳은 700만 문턱 해제 — 동네 기준 대비 -30% 이하 · 2억 2,000만 이하 · 대지 10평 이상만 보면 됨) · 매물 토지 평당가가 동네 기준 대비 -30% 이하 · 실거래 표본이 없어 동네 기준값이 없는 동은 핵심지라도 건너뜀 · 공시가·비율은 - (단독·다가구·상가주택은 호별 공시가 미제공) · 실거래추정 = 동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 대지 평수',
+      '■ 시세·공시가 기준: 동네 토지 평당가 중간값 700만 원 초과 지역만 (⭐ 선호 핵심지 44곳은 700만 문턱 해제 — 동네 기준 대비 -30% 이하 · 2억 2,000만 이하 · 대지 10평 이상만 보면 됨) · 매물 토지 평당가가 동네 기준 대비 -30% 이하 · ⭐ 핵심지 동은 최근 1년 실거래 0건이어도 빼지 않음: 1년 0건 동만 5년 실거래(2022~2026)로 보충해 5년 실거래 기준으로 비교하고, 5년도 0건인 핵심지 동은 동 5년 0건 → 구 중간값 추정치(같은 시군구 동 중간값 · 읍·면·리 뺌)로 실거래추정을 채워 무조건 표시(구 중간값도 없으면 실거래추정 -) · 공시가·비율은 - (단독·다가구·상가주택은 호별 공시가 미제공) · 실거래추정 = 동네 토지 평당가 중간값(단독/다가구 버킷 3건↑ 우선 → 전체) × 대지 평수',
       ...BTN_TIP_COLUMNS,
       '■ 정렬: ⭐ 선호 핵심지 44곳(동 기준) 먼저 → 할인율 높은 순 · 표 머리글을 누르면 오름/내림 전환'
     ].join('\n')
